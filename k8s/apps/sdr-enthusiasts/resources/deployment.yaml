@@ -98,6 +98,18 @@ spec:
           resources:
             limits:
               devic.es/rtlsdr: 1
+          # s6-overlay は root で起動する。残す capability は nginx の起動に要るものだけ
+          # (キャッシュディレクトリの chown、www-data への切り替え、80 番での待ち受け)
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              add:
+                - CHOWN
+                - NET_BIND_SERVICE
+                - SETGID
+                - SETUID
+              drop:
+                - ALL
 
         # https://github.com/sdr-enthusiasts/docker-flightradar24
         - name: fr24feed
