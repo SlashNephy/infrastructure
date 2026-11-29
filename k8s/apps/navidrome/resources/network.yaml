@@ -20,3 +20,17 @@ spec:
         - ports:
             - port: "4533"
               protocol: TCP
+
+---
+# sync は外へ取りに行くだけで、接続を受けない。ingress を全て拒否する
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sync
+
+spec:
+  podSelector:
+    matchLabels:
+      app: sync
+  policyTypes:
+    - Ingress
