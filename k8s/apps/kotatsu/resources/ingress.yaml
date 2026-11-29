@@ -65,8 +65,8 @@ spec:
       match: Host(`kotatsu.starry.blue`)
       priority: 10
       services:
-        - name: kotatsu
-          port: http
+        - name: noop@internal
+          kind: TraefikService
       middlewares:
         - name: redirect-to-gateway
 
