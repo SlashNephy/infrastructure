@@ -1,0 +1,16 @@
+# mahiron の Sync の前に、録画中かを読むための /metrics の Service (k8s/apps/mahiron/resources/presync-wait-recordings.yaml)。
+# 録画の数は DB から読むので、どのロールの Pod でも同じ値を返す。常に動いている tenban を選ぶ
+apiVersion: v1
+kind: Service
+metadata:
+  name: kotatsu-metrics
+
+spec:
+  selector:
+    app.kubernetes.io/component: tenban
+    app.kubernetes.io/instance: kotatsu
+    app.kubernetes.io/name: kotatsu
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics
