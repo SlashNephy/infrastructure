@@ -46,3 +46,7 @@ misconfigurations:
 
   # namespace を明示していないマニフェストを許可 (Argo CD で管理しているため)
   - id: KSV-0110
+
+  # Dockerfile の HEALTHCHECK を求めない
+  - id: DS-0026
+    statement: "kubelet は Docker の HEALTHCHECK を読まない。死活は Kubernetes の probe で見る"
