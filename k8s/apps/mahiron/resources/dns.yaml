@@ -13,6 +13,14 @@ spec:
       recordType: CNAME
       targets:
         - gateway.starry.blue
+    - dnsName: mahiron.gateway.starry.blue
+      providerSpecific:
+        - name: external-dns.kubernetes.io/cloudflare-proxied
+          value: "false"
+      recordTTL: 1 # Auto
+      recordType: CNAME
+      targets:
+        - gateway.starry.blue
     - dnsName: mahiron-api.starry.blue
       providerSpecific:
         - name: external-dns.kubernetes.io/cloudflare-proxied
