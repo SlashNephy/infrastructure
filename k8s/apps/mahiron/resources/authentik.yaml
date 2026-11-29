@@ -8,6 +8,8 @@ spec:
     rules:
       - group:
           name: Nerd
+      - group:
+          name: Nerd/API
   adopt: IfMatch
   deletionPolicy: Delete
   group: Multimedia
@@ -25,7 +27,7 @@ spec:
     proxy:
       accessTokenValidity: days=1
       forwardAuthSingle:
-        externalHost: https://mahiron.starry.blue
+        externalHost: https://mahiron.gateway.starry.blue
       interceptHeaderAuth: true
       outpost:
         name: authentik Embedded Outpost

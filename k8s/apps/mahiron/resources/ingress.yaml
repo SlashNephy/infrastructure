@@ -18,19 +18,10 @@ spec:
       match: Host(`mahiron.starry.blue`)
       priority: 10
       services:
-        - name: app
-          port: 40772
+        - name: noop@internal
+          kind: TraefikService
       middlewares:
-        - name: forward-auth-authentik
-          namespace: authentik
-
-    - kind: Rule
-      match: Host(`mahiron.starry.blue`) && PathPrefix(`/outpost.goauthentik.io/`)
-      priority: 15
-      services:
-        - name: authentik-server
-          namespace: authentik
-          port: http
+        - name: redirect-to-gateway
 
     - kind: Rule
       match: Host(`mahiron.starry.blue`) && Path(`/api/version`)
@@ -57,12 +48,22 @@ spec:
           port: http
 
     - kind: Rule
-      match: Host(`mahiron.gateway.starry.blue`) && PathPrefix(`/api`)
+      match: Host(`mahiron.gateway.starry.blue`)
+      priority: 10
       services:
         - name: app
           port: 40772
       middlewares:
-        - name: mahiron-basic-auth
+        - name: forward-auth-authentik
+          namespace: authentik
+
+    - kind: Rule
+      match: Host(`mahiron.gateway.starry.blue`) && PathPrefix(`/outpost.goauthentik.io/`)
+      priority: 15
+      services:
+        - name: authentik-server
+          namespace: authentik
+          port: http
 
   tls:
     options:
@@ -110,3 +111,14 @@ spec:
     realm: Access Restricted
     removeHeader: true
     secret: basic-auth-credentials
+
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-gateway
+
+spec:
+  redirectRegex:
+    regex: ^https://mahiron.starry.blue/(.*)
+    replacement: https://mahiron.gateway.starry.blue/${1}
