@@ -1,0 +1,80 @@
+# Sync の前に、mahiron のチューナーを使っているクライアントがいなくなるまで待つ。
+# mahiron は Recreate で入れ替わり、その間はストリームが切れるため、録画やライブ視聴の途中で入れ替えると欠ける。
+# /api/tuners の users[].priority が 0 以上のユーザーがいなくなったら成功で抜け、Sync を続ける。いる間は 10 秒ごとに見直す。
+# mahiron が自分で EPG を取るときのユーザーは priority が -1 なので、待たない。
+# /api/tuners を 5 分続けて読めないときは、mahiron が止まっていてストリームもないとみなして Sync を続ける。
+# 止まった mahiron を直す変更を、このフックで止めないためである。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wait-tuner-users
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    # 次の Sync の前に、前の Job を消す
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+
+spec:
+  template:
+    metadata:
+      labels:
+        app: wait-tuner-users
+    spec:
+      containers:
+        - name: wait
+          image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+          command:
+            - sh
+            - -euc
+            - |
+              failures=0
+              while :; do
+                # チューナーの一覧 (JSON の配列) を読めたときだけ数える
+                if body=$(wget -q -T 5 -O - "$TUNERS_URL") && [ "${body#\[}" != "$body" ]; then
+                  failures=0
+                  # priority は users[] の中にしか出ないので、符号のない値の数が、待つユーザーの数になる
+                  count=$(printf '%s' "$body" | grep -o '"priority": *[0-9]' | wc -l)
+                  if [ "$count" -eq 0 ]; then
+                    echo "no tuner users with priority >= 0"
+                    exit 0
+                  fi
+                  echo "waiting: $count tuner user(s) with priority >= 0"
+                else
+                  failures=$((failures + 1))
+                  echo "failed to fetch $TUNERS_URL ($failures)"
+                  if [ "$failures" -ge 30 ]; then
+                    echo "mahiron is unreachable; continuing the sync"
+                    exit 0
+                  fi
+                fi
+                sleep 10
+              done
+          env:
+            - name: TUNERS_URL
+              value: http://app:40772/api/tuners
+          resources:
+            limits:
+              memory: 32Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+      # backoffLimit が 0 なので、失敗したら Pod を作り直さずに Job を失敗にする
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+  # 長い番組や、続けて入っている予約を待てるように 24 時間まで待つ
+  activeDeadlineSeconds: 86400
+  # 待っている間に失敗したら (24 時間を超えたときなど) やり直さず、Sync を止める
+  backoffLimit: 0
+  # 終わった Job は、ログを読めるように 7 日だけ残す
+  ttlSecondsAfterFinished: 604800

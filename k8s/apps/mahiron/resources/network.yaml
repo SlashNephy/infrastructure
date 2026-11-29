@@ -21,3 +21,16 @@ spec:
         - ports:
             - port: "40772"
               protocol: TCP
+---
+# PreSync の Job (presync-wait-tuner-users.yaml) は待ち受けないので、どこからも受けない
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wait-tuner-users
+
+spec:
+  podSelector:
+    matchLabels:
+      app: wait-tuner-users
+  policyTypes:
+    - Ingress

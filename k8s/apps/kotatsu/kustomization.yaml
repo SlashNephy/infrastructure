@@ -48,14 +48,6 @@ helmCharts:
           - namespaceSelector:
               matchLabels:
                 kubernetes.io/metadata.name: traefik
-        # mahiron の Sync の前に、録画中かを読む (k8s/apps/mahiron/resources/presync-wait-recordings.yaml)
-        metricsFrom:
-          - namespaceSelector:
-              matchLabels:
-                kubernetes.io/metadata.name: mahiron
-            podSelector:
-              matchLabels:
-                app: wait-recordings
       podAnnotations:
         agent.mackerel.starry.blue/apikey-secret-name: mackerel-agent-api-key
       podLabels:
@@ -148,5 +140,4 @@ resources:
   - ./resources/mackerel-agent.yaml
   - ./resources/namespace.yaml
   - ./resources/secret.yaml
-  - ./resources/service-metrics.yaml
   - ./resources/volume.yaml
