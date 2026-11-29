@@ -10,7 +10,7 @@ metadata:
   name: wait-tuner-users
   annotations:
     argocd.argoproj.io/hook: PreSync
-    # 終わった Job はログを読めるように残し、次の Sync の前に消す
+    # 次の Sync の前に、前の Job を消す
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 
 spec:
@@ -76,3 +76,5 @@ spec:
   activeDeadlineSeconds: 86400
   # 待っている間に失敗したら (24 時間を超えたときなど) やり直さず、Sync を止める
   backoffLimit: 0
+  # 終わった Job は、ログを読めるように 7 日だけ残す
+  ttlSecondsAfterFinished: 604800
