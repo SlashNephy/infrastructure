@@ -15,4 +15,7 @@ WORKDIR /
 
 COPY --from=build /work/app /
 
+# ベースイメージの nonroot ユーザーで動かす。runAsNonRoot で判定できるよう数値で指定する
+USER 65532:65532
+
 ENTRYPOINT ["/app"]
