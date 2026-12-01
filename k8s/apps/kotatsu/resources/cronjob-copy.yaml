@@ -14,6 +14,11 @@ spec:
           containers:
             - name: app
               image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              # 録画の書き込みとディスクを取り合わないよう、I/O の優先度を idle のクラスにし、読む速さも絞る。
+              command:
+                - ionice
+                - -c3
+                - rclone
               args:
                 - copy
                 - /target
@@ -25,6 +30,7 @@ spec:
                 - --min-age=1m
                 - --config=/config/rclone.conf
                 - --log-level=INFO
+                - --bwlimit=16M
               volumeMounts:
                 - name: target
                   mountPath: /target
