@@ -28,6 +28,10 @@ spec:
                 - --order-by=name
                 - --ignore-existing
                 - --min-age=1m
+                # 書いている途中の録画 (.part) と、セグメントをつないでいる途中のファイル (.joining) はコピーしない。
+                # 確定すると名前が変わるので、途中のファイルをコピーすると、宛先に途中までのファイルが残る。
+                - --exclude=*.part
+                - --exclude=*.joining
                 - --config=/config/rclone.conf
                 - --log-level=INFO
                 - --bwlimit=16M
