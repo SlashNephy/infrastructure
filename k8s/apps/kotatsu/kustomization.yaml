@@ -15,13 +15,9 @@ helmCharts:
             path: /mnt/local/kotatsu/db-backup
             type: Directory
       config:
-        AUTH_OIDC_AUTO_CREATE_ENABLED: "true"
-        AUTH_OIDC_AUTO_CREATE_MEMBER_GROUPS: Nerd
         AUTH_OIDC_DISPLAY_NAME: id.starry.blue
         AUTH_OIDC_ISSUER: https://id.starry.blue/application/o/kotatsu/
         KYUSU_ENCODER: vaapi
-        SERVER_ALLOWED_EXTERNAL_NETWORKS: 0.0.0.0/0,::/0
-        SERVER_TRUSTED_PROXIES: 10.0.0.0/16
         TUNER_URL: http://app.mahiron:40772/
       extraEnv:
         - name: MACKEREL_API_KEY
@@ -33,6 +29,8 @@ helmCharts:
         - name: KOTATSU_TELEMETRY_OTLP_METRICS_HEADERS
           value: Mackerel-Api-Key=$(MACKEREL_API_KEY)
       extraEnvFrom:
+        - secretRef:
+            name: kotatsu
         - secretRef:
             name: kotatsu-oidc
       metrics:
@@ -104,9 +102,6 @@ helmCharts:
         databaseURL:
           name: kotatsu-db-app
           key: uri
-        secretKey:
-          name: kotatsu
-          key: KOTATSU_AUTH_SECRET_KEY
       serviceAccountName: mackerel-container-agent
       storage:
         data:
