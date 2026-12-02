@@ -102,6 +102,9 @@ helmCharts:
         databaseURL:
           name: kotatsu-db-app
           key: uri
+        secretKey:
+          name: kotatsu
+          key: KOTATSU_AUTH_SECRET_KEY
       serviceAccountName: mackerel-container-agent
       storage:
         data:
