@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/slashnephy/watch-k8s-events:master@sha256:bed97786e8a6146d4b20c21e4042aeb0d900270d50ec03abb8d8c6587123ed90
+          image: ghcr.io/slashnephy/watch-k8s-events:master@sha256:2e46d81ca6085443ae38534f52ff40006ef8d907c60349991034b28f295ed7cd
           envFrom:
             - secretRef:
                 name: app-secret
