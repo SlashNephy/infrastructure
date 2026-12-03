@@ -10,7 +10,8 @@ spec:
     - h2
     - h2c
     - http/1.1
-    - dot # DNS over TLS
+    # 現在 DNS over TLS は使っていないため無効化している
+    # - dot # DNS over TLS
   maxVersion: VersionTLS13
-  minVersion: VersionTLS12
+  minVersion: VersionTLS13
   sniStrict: true
