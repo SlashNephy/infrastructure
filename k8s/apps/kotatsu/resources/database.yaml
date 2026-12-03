@@ -26,6 +26,9 @@ spec:
   postgresql:
     parameters:
       log_timezone: Asia/Tokyo
+      # TLS の鍵交換に、耐量子のハイブリッド方式 (X25519MLKEM768) を先に足す。PostgreSQL 18 の既定は X25519:prime256v1 だけ。
+      # ML-KEM には OpenSSL 3.5 以上が要る (trixie のイメージは 3.5.9)。kotatsu (Go 1.27) は既定で X25519MLKEM768 を提示する。
+      ssl_groups: X25519MLKEM768:X25519:prime256v1
       timezone: Asia/Tokyo
   # 7 日の実測で、メモリはピークでも 787MiB (ページキャッシュを含む) なので、limits を絞る。
   resources:
