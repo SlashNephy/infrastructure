@@ -13,7 +13,11 @@
 # 初回の配置:
 #   key=$(head -c 32 /dev/urandom | base64)   # この値を 1Password に控える
 #   sudo install -d -m 700 /etc/kubernetes/enc
-#   sed "/^ *secret:/s|SECRETBOX_KEY_BASE64|$key|" k8s/init/encryption-config.yaml | sudo install -m 600 /dev/stdin /etc/kubernetes/enc/encryption-config.yaml
+#   tmp=$(mktemp -p /dev/shm)
+#   sed "/^ *secret:/s|SECRETBOX_KEY_BASE64|$key|" k8s/init/encryption-config.yaml > "$tmp"
+#   sudo install -m 600 "$tmp" /etc/kubernetes/enc/encryption-config.yaml
+#   rm -f "$tmp"
+# sudo の先へパイプで渡す (install /dev/stdin) と、sudo が割り当てる pty で入力を待ったまま止まる。
 # その後 kubeadm-config.yaml の手順で kube-apiserver を作り直し、既存の Secret を書き直して暗号化する。
 #   kubectl get secrets -A -o json | kubectl replace -f -   # 競合で失敗したものは再実行してよい
 #
