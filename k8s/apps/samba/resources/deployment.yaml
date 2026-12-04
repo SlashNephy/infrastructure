@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: quay.io/samba.org/samba-server:v0.9@sha256:6e1a4719586d78f94f8007d6d04a8390104bfd6ee4f4ca3a51fc04752e24b1a5
+          image: quay.io/samba.org/samba-server:v0.10@sha256:cf0dbaead1fe21aa36206854d160905779b54fdd1d6fe5aa5cab550d1c84e5aa
           env:
             - name: TZ
               value: Asia/Tokyo
