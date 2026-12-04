@@ -1,0 +1,45 @@
+# kube-apiserver が etcd に書く Secret を暗号化する設定のひな形。
+# https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
+#
+# 鍵はリポジトリに置かない。lily で鍵を差し込んで /etc/kubernetes/enc/encryption-config.yaml に置く
+# (kubeadm-config.yaml 参照)。鍵を失うと、その鍵で暗号化した Secret は復号できず、
+# 作り直すまで kube-apiserver が読めなくなる。生成した鍵は必ずノードの外 (1Password) に控える。
+#
+# 方式は secretbox (XSalsa20 + Poly1305)。
+# - aescbc はパディングオラクル攻撃に弱く、公式に非推奨
+# - aesgcm は 20 万回の書き込みごとに鍵の交換が要り、自動で交換する仕組みが無いと非推奨
+# - KMS v2 は外部の KMS プラグインが要るが、このクラスタには無い
+#
+# 初回の配置:
+#   key=$(head -c 32 /dev/urandom | base64)   # この値を 1Password に控える
+#   sudo install -d -m 700 /etc/kubernetes/enc
+#   sed "/^ *secret:/s|SECRETBOX_KEY_BASE64|$key|" k8s/init/encryption-config.yaml | sudo install -m 600 /dev/stdin /etc/kubernetes/enc/encryption-config.yaml
+# その後 kubeadm-config.yaml の手順で kube-apiserver を作り直し、既存の Secret を書き直して暗号化する。
+#   kubectl get secrets -A -o json | kubectl replace -f -   # 競合で失敗したものは再実行してよい
+#
+# 鍵の交換 (古い鍵が漏れた疑いがあるとき):
+#   1. 新しい鍵を key2 として keys の 2 番目に足し、kube-apiserver を再起動する
+#   2. key2 を keys の先頭に移し、kube-apiserver を再起動する (以後の書き込みは key2 で暗号化される)
+#   3. kubectl get secrets -A -o json | kubectl replace -f - で既存の Secret を key2 で書き直す
+#   4. 古い鍵を消し、kube-apiserver を再起動する
+# 単一ノードなので 1 と 2 は同時にしてよい。kube-apiserver の再起動は、manifest を
+# /etc/kubernetes/manifests から一旦外して戻すか、kubeadm init phase control-plane apiserver で行う。
+#
+# 暗号化されたことの確かめ方 (lily で実行):
+#   sudo crictl exec $(sudo crictl ps --name etcd -q) etcdctl \
+#     --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
+#     --key=/etc/kubernetes/pki/etcd/server.key \
+#     get /registry/secrets/<namespace>/<name> --print-value-only | head -c 32 | od -c
+# 先頭が k8s:enc:secretbox:v1:key1: なら暗号化されている。
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - providers:
+      - secretbox:
+          keys:
+            - name: key1
+              secret: SECRETBOX_KEY_BASE64
+      # 暗号化する前に書かれた平文の Secret を読むために残す。新しい書き込みには使われない
+      - identity: {}
+    resources:
+      - secrets
