@@ -18,8 +18,20 @@
 #   sudo install -m 600 "$tmp" /etc/kubernetes/enc/encryption-config.yaml
 #   rm -f "$tmp"
 # sudo の先へパイプで渡す (install /dev/stdin) と、sudo が割り当てる pty で入力を待ったまま止まる。
-# その後 kubeadm-config.yaml の手順で kube-apiserver を作り直し、既存の Secret を書き直して暗号化する。
-#   kubectl get secrets -A -o json | kubectl replace -f -   # 競合で失敗したものは再実行してよい
+# その後 kubeadm-config.yaml の手順で kube-apiserver を作り直し、下の「Secret の書き直し」で既存の Secret を暗号化する。
+#
+# Secret の書き直し:
+# 書き込みのたびに、その時点の先頭の provider で暗号化し直される。中身を変えずに書かせるため、
+# 一時的な注釈を付けてから外す。
+#   kubectl get secrets -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name |
+#     while read -r ns name; do
+#       kubectl -n "$ns" annotate secret "$name" encryption-rewrite=1 --overwrite >/dev/null &&
+#         kubectl -n "$ns" annotate secret "$name" encryption-rewrite- >/dev/null || echo "failed: $ns/$name"
+#     done
+# 公式の手順にある kubectl get secrets -A -o json | kubectl replace -f - は使わない。kubectl replace は、
+# 注釈 kubectl.kubernetes.io/last-applied-configuration を data まで含めた今の内容で書き換える。
+# 次に Argo CD が適用すると、マニフェストに無い data (1Password Operator が入れたもの) を消してしまう。
+# kubectl annotate と kubectl patch は、この注釈を書き換えない。
 #
 # kube-apiserver の再起動:
 # このファイルを書き換えても manifest は変わらないので、kubelet は static Pod を作り直さない。
@@ -29,14 +41,14 @@
 # 鍵の交換 (古い鍵が漏れた疑いがあるとき):
 #   1. 新しい鍵を key2 として keys の 2 番目に足し、kube-apiserver を再起動する
 #   2. key2 を keys の先頭に移し、kube-apiserver を再起動する (以後の書き込みは key2 で暗号化される)
-#   3. kubectl get secrets -A -o json | kubectl replace -f - で既存の Secret を key2 で書き直す
+#   3. 「Secret の書き直し」で既存の Secret を key2 で暗号化し直す
 #   4. 古い鍵を消し、kube-apiserver を再起動する
 # 単一ノードなので 1 と 2 は同時にしてよい。
 #
 # 暗号化をやめるとき:
 # 一度でも暗号化して起動したあとは、encryption-provider-config を外すだけでは戻らない。
 # 暗号化して書かれた Secret を kube-apiserver が読めなくなる。identity を providers の先頭に移して
-# 再起動し、既存の Secret を書き直して平文に戻してから引数を外す。
+# 再起動し、「Secret の書き直し」で平文に戻してから引数を外す。
 #
 # 暗号化されたことの確かめ方 (lily で実行。何も出なければ、すべての Secret が暗号化されている):
 #   sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt \
