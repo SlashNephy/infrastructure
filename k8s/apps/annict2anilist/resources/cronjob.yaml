@@ -13,7 +13,7 @@ spec:
         spec:
           containers:
             - name: app
-              image: ghcr.io/slashnephy/annict2anilist:master@sha256:360a15c3537eeb18a378ba11e8d915b15538b3887e4f0dca266c33274bb13410
+              image: ghcr.io/slashnephy/annict2anilist:master@sha256:cd582e48fa9bd9655e1387df29f9d67a2bd1c683c94f1c513c50a8a6b94de006
               env:
                 - name: TOKEN_DIRECTORY
                   value: /app/token
