@@ -76,6 +76,10 @@ spec:
             namespace: samba
             path: k8s/apps/samba
             project: apps
+          - name: sakusaku-roppou
+            namespace: sakusaku-roppou
+            path: k8s/apps/sakusaku-roppou
+            project: apps
 
           # cron
           - name: auto-claimer

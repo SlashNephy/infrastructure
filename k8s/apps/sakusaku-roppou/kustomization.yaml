@@ -1,0 +1,53 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sakusaku-roppou
+
+helmCharts:
+  # e-Gov の応答のキャッシュと流量制限のカウンターを、sakusaku-roppou の Pod の間で共有する。
+  # https://github.com/valkey-io/valkey-helm
+  - name: valkey
+    releaseName: valkey
+    namespace: sakusaku-roppou
+    version: 1.1.0
+    repo: https://valkey.io/valkey-helm/
+    valuesInline:
+      # キャッシュなので永続化しない。消えても e-Gov から取り直すだけで済む。
+      # sakusaku-roppou はキーに期限を付けるので、メモリの上限に達したら期限付きのキーから捨てさせる。
+      extraConfig: |
+        maxmemory 256mb
+        maxmemory-policy volatile-lru
+        save ""
+        appendonly no
+      resources:
+        limits:
+          memory: 384Mi
+        requests:
+          memory: 64Mi
+
+resources:
+  - ./resources/deployment.yaml
+  - ./resources/dns.yaml
+  - ./resources/ingress.yaml
+  - ./resources/namespace.yaml
+  - ./resources/network-policy.yaml
+  - ./resources/service.yaml
+
+patches:
+  # Valkey のチャートは metadata.namespace を書かず、kustomize の namespace もチャートの出力には付かない。
+  # Argo CD の同期先の namespace に入るが、kube-linter が NetworkPolicy と照合できるよう明示する。
+  - target:
+      labelSelector: app.kubernetes.io/instance=valkey
+    patch: |-
+      - path: /metadata/namespace
+        op: add
+        value: sakusaku-roppou
+  # チャートは restartPolicy を書かない。既定も Always だが、ほかの app にそろえて明示する。
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: valkey
+    patch: |-
+      - path: /spec/template/spec/restartPolicy
+        op: add
+        value: Always
