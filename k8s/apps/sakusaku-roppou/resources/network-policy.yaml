@@ -1,0 +1,47 @@
+# kubelet の probe はホストから届き、Cilium はホストからの通信を既定で許可するため書かない。
+
+# MCP のエンドポイントは traefik 経由でだけ使う。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-app
+
+spec:
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - port: 8080
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sakusaku-roppou
+  policyTypes:
+    - Ingress
+
+---
+# Valkey は認証を持たないので、sakusaku-roppou の Pod からだけ受ける。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-valkey
+
+spec:
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sakusaku-roppou
+      ports:
+        - port: 6379
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  policyTypes:
+    - Ingress

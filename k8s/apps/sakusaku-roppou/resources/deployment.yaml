@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sakusaku-roppou
+
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sakusaku-roppou
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sakusaku-roppou
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/slashnephy/sakusaku-roppou:edge@sha256:33e286a271d23587a2082413ed5f833cd964c87d26692e6a4ba4c0188015e33d
+          env:
+            - name: VALKEY_ADDR
+              value: valkey:6379
+            # Valkey に接続できないときに、e-Gov への上限を割り振るインスタンス数。replicas とそろえる。
+            - name: EXPECTED_INSTANCES
+              value: "2"
+            # クライアント IP は X-Forwarded-For を右からたどって決める。Pod に届く X-Forwarded-For は
+            # 「利用者, Cloudflare のエッジ」になる。traefik の cloudflarewarp が CF-Connecting-IP で書き換え、
+            # traefik が直前の接続元である Cloudflare のエッジを足すためである。
+            # そのため、traefik の Pod (10.0.0.0/16, fd00::/104) に加えて Cloudflare のアドレスも信頼する。
+            # Cloudflare のアドレスは https://www.cloudflare.com/ips/ の一覧と同じ。traefik の cidr-groups と違い cron では
+            # 更新されないので、一覧が変わったら手で直す。漏れたアドレスから届いた利用者は、エッジの IP ごとにまとめて数えられる。
+            - name: TRUSTED_PROXIES
+              value: >-
+                10.0.0.0/16,fd00::/104,173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32
+            - name: TZ
+              value: Asia/Tokyo
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              memory: 64Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+      restartPolicy: Always
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: sakusaku-roppou
+                topologyKey: kubernetes.io/hostname
+              weight: 100
+      automountServiceAccountToken: false
+      securityContext:
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
