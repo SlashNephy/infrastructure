@@ -10,7 +10,12 @@ spec:
       app.kubernetes.io/name: sakusaku-roppou
   template:
     metadata:
+      # mackerel-container-agent を注入する (resources/mackerel-agent.yaml)
+      annotations:
+        agent.mackerel.starry.blue/apikey-secret-name: mackerel-agent-api-key
+        agent.mackerel.starry.blue/roles: sakusaku-roppou:app
       labels:
+        agent.mackerel.starry.blue/inject: "true"
         app.kubernetes.io/name: sakusaku-roppou
     spec:
       containers:
@@ -76,3 +81,4 @@ spec:
         runAsUser: 65532
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: mackerel-container-agent
