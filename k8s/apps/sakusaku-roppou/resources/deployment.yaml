@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/slashnephy/sakusaku-roppou:edge@sha256:3c2bfadeb457b5ef0cd025f2ed3026fe65ec1872989e30e0b5e8ff6eb77323d0
+          image: ghcr.io/slashnephy/sakusaku-roppou:1.0.0@sha256:9ca5ab92b125428cf087f1390c8fd43e06e22babaa970e2073b274da76f69159
           env:
             - name: VALKEY_ADDR
               value: valkey:6379
