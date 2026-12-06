@@ -17,6 +17,10 @@ helmCharts:
       envFromSecrets:
         - name: grafana-secret
       grafana.ini:
+        # 既定では ID トークンの署名を確かめず、payload を読むだけになる。authentik の JWKS で検証する。
+        auth.generic_oauth:
+          jwk_set_url: https://id.starry.blue/application/o/grafana/jwks/
+          validate_id_token: true
         server:
           domain: grafana.starry.blue
           root_url: https://grafana.starry.blue
