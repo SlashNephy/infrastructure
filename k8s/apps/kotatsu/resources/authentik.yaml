@@ -83,6 +83,20 @@ spec:
         - scopeName: email
         - scopeName: profile
       signingKey:
-        name: id.starry.blue
+        certificateKeyPairRef:
+          name: kotatsu-signing
       subjectMode: HashedUserID
   slug: kotatsu
+
+---
+# kotatsu の ID トークンに署名する鍵。kotatsu は go-oidc で ML-DSA の署名を検証できる。
+# 鍵を替えると、その時点から古い鍵の署名は検証できなくなる。替えるときは別の名前で作り、参照を切り替える。
+apiVersion: authentik.starry.blue/v1alpha1
+kind: AuthentikCertificateKeyPair
+metadata:
+  name: kotatsu-signing
+
+spec:
+  algorithm: MLDSA65
+  deletionPolicy: Delete
+  name: kotatsu-signing
