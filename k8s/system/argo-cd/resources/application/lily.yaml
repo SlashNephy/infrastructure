@@ -88,6 +88,10 @@ spec:
             namespace: argocd-mcp
             path: k8s/apps/argocd-mcp
             project: apps
+          - name: mackerel-mcp
+            namespace: mackerel-mcp
+            path: k8s/apps/mackerel-mcp
+            project: apps
 
           # cron
           - name: auto-claimer
