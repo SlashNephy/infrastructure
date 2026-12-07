@@ -7,11 +7,10 @@ metadata:
   name: mackerel-mcp
 
 spec:
-  # Mackerel の組織全体を読めるので、Argo CD の管理者に限る。
   access:
     rules:
       - group:
-          name: ArgoCD/Admin
+          name: Admin
   deletionPolicy: Delete
   group: System
   hideFromApplicationDashboard: true

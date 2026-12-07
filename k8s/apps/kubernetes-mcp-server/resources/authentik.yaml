@@ -6,11 +6,10 @@ metadata:
   name: kubernetes-mcp-server
 
 spec:
-  # クラスタ全体を読めるので、Argo CD の管理者に限る。
   access:
     rules:
       - group:
-          name: ArgoCD/Admin
+          name: Admin
   deletionPolicy: Delete
   group: System
   hideFromApplicationDashboard: true
