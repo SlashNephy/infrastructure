@@ -109,6 +109,10 @@ spec:
             - /healthz
             - --logFormat
             - json
+            # info はリクエストとツールの結果 (Mackerel のデータ) をそのままログに出し、子プロセスの終了も毎回 error で出す。
+            # info の下は none しかない。mcp-server の異常は、ヘルスチェックとゲートウェイの /readyz で気づく。
+            - --logLevel
+            - none
           env:
             # 子プロセスの mcp-server に引き継がれる。
             - name: MACKEREL_APIKEY
