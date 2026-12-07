@@ -88,7 +88,7 @@ spec:
             - name: ARGOCD_BASE_URL
               value: https://argo-cd-argocd-server.argo-cd.svc
             # 書き込み系のツール (create, update, delete, sync, run_resource_action) を登録しない。
-            # Argo CD の RBAC では ArgoCD/Admin は role:admin なので、読み取り専用はこの設定だけが担保する。
+            # Argo CD の RBAC では Admin/ArgoCD は role:admin なので、読み取り専用はこの設定だけが担保する。
             - name: MCP_READ_ONLY
               value: "true"
             # argocd-server の証明書はクラスタ内の CA (k8s/system/cert-manager/resources/ca.yaml) が発行する。

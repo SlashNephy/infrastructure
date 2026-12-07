@@ -10,5 +10,5 @@ metadata:
 data:
   # https://github.com/argoproj/argo-cd/blob/master/assets/builtin-policy.csv
   policy.csv: |
-    g, ArgoCD/Admin, role:admin
-    g, ArgoCD/Viewer, role:readonly
+    g, Admin/ArgoCD, role:admin
+    g, Admin/ArgoCD/Readonly, role:readonly

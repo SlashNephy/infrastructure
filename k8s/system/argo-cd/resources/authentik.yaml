@@ -7,9 +7,9 @@ spec:
   access:
     rules:
       - group:
-          name: ArgoCD/Admin
+          name: Admin/ArgoCD
       - group:
-          name: ArgoCD/Viewer
+          name: Admin/ArgoCD/Readonly
   adopt: IfMatch
   deletionPolicy: Delete
   group: System
@@ -79,9 +79,9 @@ spec:
   access:
     rules:
       - group:
-          name: ArgoCD/Admin
+          name: Admin/ArgoCD
       - group:
-          name: ArgoCD/Viewer
+          name: Admin/ArgoCD/Readonly
   deletionPolicy: Delete
   group: System
   hideFromApplicationDashboard: true
