@@ -20,3 +20,8 @@ spec:
     algorithm: RSA
     size: 2048
   secretName: argocd-server-tls
+  # argocd-server は、このラベルの付いた Secret が作られたり更新されたりしたときだけ設定を読み直す。
+  # ラベルが無いと、発行や更新のあとも古い証明書を使い続ける。
+  secretTemplate:
+    labels:
+      app.kubernetes.io/part-of: argocd
