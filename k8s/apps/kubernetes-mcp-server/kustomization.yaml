@@ -1,0 +1,63 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kubernetes-mcp-server
+
+helmCharts:
+  # https://github.com/containers/kubernetes-mcp-server
+  - name: kubernetes-mcp-server
+    releaseName: kubernetes-mcp-server
+    namespace: kubernetes-mcp-server
+    version: 0.1.3
+    repo: oci://ghcr.io/containers/charts
+    valuesInline:
+      config:
+        # authentik が発行したアクセストークンを検証する。issuer は末尾の / まで一致させる必要がある。
+        authorization_url: https://id.starry.blue/application/o/kubernetes-mcp-server/
+        # 利用者のトークンをそのまま kube-apiserver へ渡し、利用者本人の権限で操作する。
+        # kube-apiserver は k8s/init/authentication-config.yaml で authentik のトークンを受け付ける。
+        cluster_auth_mode: passthrough
+        # authentik は Dynamic Client Registration に対応しないので、クライアントは事前に登録したものを使う。
+        disable_dynamic_client_registration: true
+        oauth_audience: kubernetes-mcp-server
+        port: "8080"
+        # 読み取り系のツールだけを登録する。クラスタ上の権限は resources/rbac.yaml の view で絞る。
+        read_only: true
+        require_oauth: true
+        # メタデータの resource に使う。claude.ai は resource が MCP の URL と完全に一致することを求める。
+        # 未設定だと、TLS を終端する Traefik の背後では http:// になる。
+        server_url: https://kubernetes-mcp-server.starry.blue/mcp
+        # helm ツールセットは Helm の release (Secret) を読むが、Argo CD は helm template で描画するので release が無く、
+        # view では Secret も読めないため有効にしない。
+        toolsets:
+          - core
+          - config
+      ingress:
+        enabled: false
+
+resources:
+  - ./resources/authentik.yaml
+  - ./resources/dns.yaml
+  - ./resources/ingress.yaml
+  - ./resources/namespace.yaml
+  - ./resources/network-policy.yaml
+  - ./resources/rbac.yaml
+
+patches:
+  # チャートの既定は CPU の limits を 100m に固定する。ほかの app にそろえて memory だけを指定する。
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: kubernetes-mcp-server
+    patch: |-
+      - path: /spec/template/spec/containers/0/resources
+        op: replace
+        value:
+          limits:
+            memory: 256Mi
+          requests:
+            memory: 64Mi
+      # チャートは restartPolicy を書かない。既定も Always だが、ほかの app にそろえて明示する。
+      - path: /spec/template/spec/restartPolicy
+        op: add
+        value: Always

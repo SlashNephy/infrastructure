@@ -1,0 +1,21 @@
+# kube-apiserver の構造化認証設定。lily の /etc/kubernetes/auth/authentication-config.yaml に置く (kubeadm-config.yaml 参照)。
+# https://kubernetes.io/docs/reference/access-authn-authz/authentication/#using-authentication-configuration
+#
+# kubernetes-mcp-server (k8s/apps/kubernetes-mcp-server) が利用者から受け取った authentik のトークンを、
+# そのまま kube-apiserver の認証に使う。kube-apiserver はこのファイルの変更を再起動せずに読み直す。
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+  # ServiceAccount や既存の利用者・グループと衝突しないよう、接頭辞を付ける。
+  - claimMappings:
+      groups:
+        claim: groups
+        prefix: "authentik:"
+      username:
+        claim: preferred_username
+        prefix: "authentik:"
+    issuer:
+      audiences:
+        - kubernetes-mcp-server
+      # authentik の Provider ごとの issuer。末尾の / まで一致させる。
+      url: https://id.starry.blue/application/o/kubernetes-mcp-server/

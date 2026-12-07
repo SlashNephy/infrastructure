@@ -1,0 +1,16 @@
+# kubernetes-mcp-server は利用者のトークンで kube-apiserver に接続するので、権限は Pod の ServiceAccount ではなく利用者に付ける。
+# グループ名は k8s/init/authentication-config.yaml の groups の prefix と authentik のグループ名からなる。
+# 組み込みの view は Secret を読めない。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubernetes-mcp-server-view
+
+roleRef:
+  name: view
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+subjects:
+  - name: authentik:ArgoCD/Admin
+    apiGroup: rbac.authorization.k8s.io
+    kind: Group
