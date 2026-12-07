@@ -14,5 +14,6 @@ spec:
     kind: ClusterIssuer
   privateKey:
     algorithm: ECDSA
-    size: 256
+    rotationPolicy: Always
+    size: 384
   secretName: internal-ca-trust
