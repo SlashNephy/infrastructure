@@ -1,4 +1,7 @@
+# Argo CD と同じホストの /mcp で受ける。
 # MCP のクライアントはブラウザを持たずに呼ぶので、forward-auth を通さない。ゲートウェイが authentik のトークンを検証する。
+# Argo CD 本体の経路 (k8s/system/argo-cd/resources/ingress.yaml、priority 10、forward-auth あり) より優先させ、
+# ゲートウェイが使うパスだけを通す。
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -6,18 +9,10 @@ metadata:
 
 spec:
   routes:
-    # bot のクロールを抑止するため robots.txt を返す。
     - kind: Rule
-      match: Host(`argocd-mcp.starry.blue`) && Path(`/robots.txt`)
-      priority: 100
-      services:
-        - name: robots-txt
-          namespace: traefik
-          port: http
-
-    - kind: Rule
-      match: Host(`argocd-mcp.starry.blue`) && (Path(`/mcp`) || PathPrefix(`/.well-known/`))
-      priority: 10
+      match: >-
+        Host(`argocd.starry.blue`) && (Path(`/mcp`) || Path(`/.well-known/oauth-protected-resource/mcp`) || Path(`/.well-known/oauth-authorization-server`))
+      priority: 30
       services:
         - name: argocd-mcp
           port: http

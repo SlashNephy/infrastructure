@@ -31,7 +31,7 @@ spec:
               value: https://id.starry.blue/application/o/argo-cd/
             # claude.ai は resource が MCP の URL と完全に一致することを求める。
             - name: RESOURCE_URL
-              value: https://argocd-mcp.starry.blue/mcp
+              value: https://argocd.starry.blue/mcp
             - name: RESOURCE_NAME
               value: Argo CD MCP Server
             # Argo CD の RBAC は groups を見る。authentik は groups を profile のスコープで載せる。
@@ -40,8 +40,9 @@ spec:
             - name: TOKEN_HEADER
               value: x-argocd-api-token
             # 接続先の Argo CD を利用者に選ばせない。
+            # Argo CD と同じホストで受けるので、ブラウザがログインの Cookie (argocd.token や authentik の Cookie) を送ってくることがある。上流に渡さない。
             - name: STRIP_HEADERS
-              value: x-argocd-base-url
+              value: x-argocd-base-url,Cookie
           ports:
             - name: http
               containerPort: 8080
