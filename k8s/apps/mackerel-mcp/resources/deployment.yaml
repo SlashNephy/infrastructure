@@ -1,0 +1,162 @@
+# mackerelio-labs/mcp-server は stdio でしか待ち受けない。supergateway が子プロセスとして起動し、Streamable HTTP に変換する。
+# その前段のゲートウェイ (cmd/mcp-oauth-gateway) が authentik のトークンを検証する。
+# Mackerel の API は組織の API キーで呼ぶので、ゲートウェイは利用者のトークンを上流に渡さない (TOKEN_HEADER を設定しない)。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mackerel-mcp
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mackerel-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mackerel-mcp
+    spec:
+      # https://github.com/mackerelio-labs/mcp-server
+      # 公式イメージのビルド済みのファイルを、supergateway のコンテナから読める場所に写す。
+      initContainers:
+        - name: copy-mackerel-mcp
+          image: ghcr.io/mackerelio-labs/mcp-server:0.11.1@sha256:0bc5fc26baa91d394c5a2566d22fed3bdd99dfbd7611ec8f3095f1dfaab48309
+          command:
+            - cp
+            - -R
+            - /app/.
+            - /opt/mackerel-mcp/
+          volumeMounts:
+            - name: mackerel-mcp
+              mountPath: /opt/mackerel-mcp
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            # イメージの USER と同じ。
+            runAsGroup: 101
+            runAsUser: 100
+      containers:
+        - name: gateway
+          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:a6318366e25478dc4603dc1e338cfba5e29cc4c6c70c27d5e576528c96545b7f
+          env:
+            - name: UPSTREAM_URL
+              value: http://127.0.0.1:3000
+            - name: ISSUER_URL
+              value: https://id.starry.blue/application/o/mackerel-mcp/
+            # resources/authentik.yaml の client_id。
+            - name: AUDIENCE
+              value: mackerel-mcp
+            # claude.ai は resource が MCP の URL と完全に一致することを求める。
+            - name: RESOURCE_URL
+              value: https://mackerel-mcp.starry.blue/mcp
+            - name: RESOURCE_NAME
+              value: Mackerel MCP Server
+            - name: SCOPES
+              value: openid,offline_access
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # supergateway は loopback でだけ待ち受けるので、ゲートウェイ経由で確かめる。
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 65532
+            runAsUser: 65532
+
+        # https://github.com/supercorp-ai/supergateway
+        # stateless では、リクエストごとに mcp-server を起動して終える。起動からツールの呼び出しまでおよそ 0.2 秒で済む。
+        - name: supergateway
+          image: supercorp/supergateway:4.4.0@sha256:eff194bad4cf99ad1e5dff0de47ce526b2f1af0eaaf6a4033fa45033ca340e36
+          args:
+            - --stdio
+            - node /opt/mackerel-mcp/build/index.js
+            - --outputTransport
+            - streamableHttp
+            # ゲートウェイを通さずには届かないようにする。
+            - --host
+            - 127.0.0.1
+            - --port
+            - "3000"
+            - --healthEndpoint
+            - /healthz
+            - --logFormat
+            - json
+          env:
+            # 子プロセスの mcp-server に引き継がれる。
+            - name: MACKEREL_APIKEY
+              valueFrom:
+                secretKeyRef:
+                  name: mackerel-api-key
+                  key: MACKEREL_APIKEY
+          volumeMounts:
+            - name: mackerel-mcp
+              mountPath: /opt/mackerel-mcp
+              readOnly: true
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              memory: 96Mi
+          # loopback で待ち受けるので httpGet は届かない。コンテナの中の node から /healthz を呼ぶ。
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            # イメージは root で動くので、node イメージの node ユーザーにする。
+            runAsGroup: 1000
+            runAsUser: 1000
+      volumes:
+        - name: mackerel-mcp
+          emptyDir: {}
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

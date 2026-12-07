@@ -96,6 +96,10 @@ func newGateway(provider *oidc.Provider, verifier *oidc.IDTokenVerifier, config 
 			for _, header := range config.StripHeaders {
 				r.Out.Header.Del(header)
 			}
+			// 上流が利用者のトークンを使わない (自前の認証情報で外部の API を呼ぶ) なら、トークンを渡さない。
+			if config.TokenHeader == "" {
+				return
+			}
 			if token, ok := r.In.Context().Value(tokenContextKey{}).(string); ok {
 				r.Out.Header.Set(config.TokenHeader, token)
 			}

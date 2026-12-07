@@ -1,0 +1,55 @@
+# ゲートウェイが検証するアクセストークンを発行する。
+# 利用者は claude.ai のコネクタ。authentik は Dynamic Client Registration に対応しないので、client_id を固定して事前に登録する。
+# Mackerel の API は組織の API キーで呼ぶので、トークンは接続してよい人かの判定にだけ使う。
+apiVersion: authentik.starry.blue/v1alpha1
+kind: AuthentikApplication
+metadata:
+  name: mackerel-mcp
+
+spec:
+  # Mackerel の組織全体を読めるので、Argo CD の管理者に限る。
+  access:
+    rules:
+      - group:
+          name: ArgoCD/Admin
+  deletionPolicy: Delete
+  group: System
+  hideFromApplicationDashboard: true
+  name: Mackerel MCP Server
+  provider:
+    name: Mackerel MCP Server
+    flows:
+      authentication:
+        slug: sign-in
+      authorization:
+        slug: authorize
+      invalidation:
+        slug: default-provider-invalidation-flow
+    oauth2:
+      accessCodeValidity: minutes=1
+      accessTokenValidity: hours=1
+      clientType: Confidential
+      # Secret は無ければ operator が作る。client_secret はコネクタの登録時に claude.ai へ入力する。
+      # client_id はゲートウェイの AUDIENCE と一致させる。
+      credentials:
+        clientID: mackerel-mcp
+        secretRef:
+          name: mackerel-mcp-oidc
+      grantTypes:
+        - AuthorizationCode
+        - RefreshToken
+      issuerMode: PerProvider
+      # claude.ai のコネクタのコールバック。
+      redirectURIs:
+        - matchingMode: Strict
+          type: Authorization
+          url: https://claude.ai/api/mcp/auth_callback
+      refreshTokenThreshold: seconds=0
+      refreshTokenValidity: days=30
+      scopes:
+        - scopeName: openid
+        - scopeName: offline_access
+      signingKey:
+        name: id.starry.blue
+      subjectMode: HashedUserID
+  slug: mackerel-mcp

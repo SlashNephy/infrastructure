@@ -27,8 +27,8 @@ type config struct {
 	ResourceURL  url.URL  `env:"RESOURCE_URL,required"`
 	ResourceName string   `env:"RESOURCE_NAME" envDefault:"MCP Server"`
 	Scopes       []string `env:"SCOPES" envDefault:"openid,profile,offline_access"`
-	// 検証したアクセストークンを上流へ渡すヘッダー。
-	TokenHeader string `env:"TOKEN_HEADER,required"`
+	// 検証したアクセストークンを上流へ渡すヘッダー。空にすると上流へトークンを渡さない。
+	TokenHeader string `env:"TOKEN_HEADER"`
 	// クライアントから受け取っても上流へ渡さないヘッダー。
 	StripHeaders []string `env:"STRIP_HEADERS"`
 }

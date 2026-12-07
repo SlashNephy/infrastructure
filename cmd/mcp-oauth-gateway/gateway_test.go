@@ -90,7 +90,7 @@ type upstreamRequest struct {
 	body    string
 }
 
-func newTestGateway(t *testing.T, issuer *testIssuer) (http.Handler, <-chan *upstreamRequest) {
+func newTestGateway(t *testing.T, issuer *testIssuer, tokenHeader string) (http.Handler, <-chan *upstreamRequest) {
 	t.Helper()
 
 	received := make(chan *upstreamRequest, 1)
@@ -121,7 +121,7 @@ func newTestGateway(t *testing.T, issuer *testIssuer) (http.Handler, <-chan *ups
 		Resource:     resourceURL,
 		ResourceName: "Test MCP",
 		Scopes:       []string{"openid", "profile"},
-		TokenHeader:  "X-Upstream-Token",
+		TokenHeader:  tokenHeader,
 		StripHeaders: []string{"X-Upstream-Base-Url"},
 	})
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestGatewayAuthentication(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			handler, _ := newTestGateway(t, issuer)
+			handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 			request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{}`))
 			if authorization := tt.authorization(t); authorization != "" {
 				request.Header.Set("Authorization", authorization)
@@ -251,37 +251,81 @@ func TestGatewayForwardsVerifiedToken(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, received := newTestGateway(t, issuer)
+
+	tests := []struct {
+		name        string
+		tokenHeader string
+		// 上流が X-Upstream-Token で受け取るべき値。空ならトークンを渡さない。
+		wantForwardedToken bool
+	}{
+		{name: "token header configured", tokenHeader: "X-Upstream-Token", wantForwardedToken: true},
+		{name: "token header omitted", tokenHeader: "", wantForwardedToken: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, received := newTestGateway(t, issuer, tt.tokenHeader)
+			token := issuer.sign(t, issuer.key, issuer.validClaims())
+
+			request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
+			request.Header.Set("Authorization", "Bearer "+token)
+			request.Header.Set("Origin", "https://claude.ai")
+			request.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+			// クライアントが上流向けのヘッダーを直接送っても、上書き・除去されなければならない。
+			request.Header.Set("X-Upstream-Base-Url", "https://evil.example.com")
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			got := <-received
+			assert.Equal(t, "/mcp", got.path)
+			assert.Equal(t, `{"jsonrpc":"2.0"}`, got.body)
+			assert.True(t, strings.HasPrefix(got.host, "127.0.0.1:"), "host should be rewritten to the upstream: %s", got.host)
+			assert.Empty(t, got.headers.Get("Authorization"))
+			assert.Empty(t, got.headers.Get("Origin"))
+			assert.Empty(t, got.headers.Get("X-Upstream-Base-Url"))
+			assert.Equal(t, "2025-06-18", got.headers.Get("Mcp-Protocol-Version"))
+
+			if tt.wantForwardedToken {
+				assert.Equal(t, []string{token}, got.headers.Values("X-Upstream-Token"))
+				return
+			}
+			// トークンはどのヘッダーにも載せない。
+			for name, values := range got.headers {
+				for _, value := range values {
+					assert.NotContains(t, value, token, "header %s should not carry the token", name)
+				}
+			}
+		})
+	}
+}
+
+func TestGatewayOverwritesForgedTokenHeader(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, received := newTestGateway(t, issuer, "X-Upstream-Token")
 	token := issuer.sign(t, issuer.key, issuer.validClaims())
 
-	request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
+	request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{}`))
 	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Origin", "https://claude.ai")
-	request.Header.Set("Mcp-Protocol-Version", "2025-06-18")
-	// クライアントが上流向けのヘッダーを直接送っても、上書き・除去されなければならない。
 	request.Header.Set("X-Upstream-Token", "forged")
-	request.Header.Set("X-Upstream-Base-Url", "https://evil.example.com")
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
-	got := <-received
-	assert.Equal(t, "/mcp", got.path)
-	assert.Equal(t, `{"jsonrpc":"2.0"}`, got.body)
-	assert.True(t, strings.HasPrefix(got.host, "127.0.0.1:"), "host should be rewritten to the upstream: %s", got.host)
-	assert.Equal(t, []string{token}, got.headers.Values("X-Upstream-Token"))
-	assert.Empty(t, got.headers.Get("Authorization"))
-	assert.Empty(t, got.headers.Get("Origin"))
-	assert.Empty(t, got.headers.Get("X-Upstream-Base-Url"))
-	assert.Equal(t, "2025-06-18", got.headers.Get("Mcp-Protocol-Version"))
+	assert.Equal(t, []string{token}, (<-received).headers.Values("X-Upstream-Token"))
 }
 
 func TestGatewayMetadata(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, _ := newTestGateway(t, issuer)
+	handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 
 	tests := []struct {
 		name string
@@ -332,7 +376,7 @@ func TestGatewayAuthorizationServerMetadata(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, _ := newTestGateway(t, issuer)
+	handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 
 	tests := []struct {
 		name string
@@ -362,7 +406,7 @@ func TestGatewayRejectsUnknownPaths(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, _ := newTestGateway(t, issuer)
+	handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 	token := issuer.sign(t, issuer.key, issuer.validClaims())
 
 	tests := []struct {
@@ -392,7 +436,7 @@ func TestGatewayReadiness(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, _ := newTestGateway(t, issuer)
+	handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com/readyz", nil))
