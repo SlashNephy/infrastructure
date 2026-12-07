@@ -1,0 +1,39 @@
+# クラスタ内の通信に使う証明書を発行する CA。今は argocd-server の証明書だけを発行する。
+# ClusterIssuer が読む CA の Secret は、cert-manager の --cluster-resource-namespace (この namespace) に置く必要がある。
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+
+spec:
+  selfSigned: {}
+
+---
+# CA を更新すると、信頼する側 (argocd-mcp の NODE_EXTRA_CA_CERTS など) は Pod を再起動するまで古い CA を使い続ける。
+# 更新の頻度を下げるため、有効期間を長く取る。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal-ca
+
+spec:
+  commonName: lily internal CA
+  duration: 87600h # 10 年
+  isCA: true
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  secretName: internal-ca
+
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: internal-ca
+
+spec:
+  ca:
+    secretName: internal-ca

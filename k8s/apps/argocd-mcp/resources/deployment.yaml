@@ -90,10 +90,14 @@ spec:
             # Argo CD の RBAC では ArgoCD/Admin は role:admin なので、読み取り専用はこの設定だけが担保する。
             - name: MCP_READ_ONLY
               value: "true"
-            # argocd-server は自己署名の証明書で TLS を提供する。traefik も同じ理由で検証を省いている (allow-insecure)。
-            # mcp-for-argocd は、ゲートウェイから受け取ったトークンを ARGOCD_BASE_URL にだけ送る。
-            - name: NODE_TLS_REJECT_UNAUTHORIZED
-              value: "0"
+            # argocd-server の証明書はクラスタ内の CA (k8s/system/cert-manager/resources/ca.yaml) が発行する。
+            # node はこの変数を起動時にだけ読むので、CA を更新したら Pod を再起動する。
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/internal-ca/ca.crt
+          volumeMounts:
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
           resources:
             limits:
               memory: 512Mi
@@ -125,6 +129,14 @@ spec:
             # イメージの USER と同じ。
             runAsGroup: 1000
             runAsUser: 1000
+      volumes:
+        # CA の証明書だけを取り出し、同じ Secret の鍵はマウントしない。
+        - name: internal-ca
+          secret:
+            items:
+              - key: ca.crt
+                path: ca.crt
+            secretName: internal-ca-trust
       restartPolicy: Always
       automountServiceAccountToken: false
       securityContext:
