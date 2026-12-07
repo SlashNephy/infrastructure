@@ -17,8 +17,30 @@ spec:
           port: http
 
     - kind: Rule
-      match: Host(`kubernetes-mcp-server.starry.blue`) && (Path(`/mcp`) || PathPrefix(`/.well-known/`) || Path(`/healthz`))
+      match: Host(`kubernetes-mcp-server.starry.blue`) && Path(`/mcp`)
       priority: 10
       services:
         - name: kubernetes-mcp-server
           port: http
+      middlewares:
+        - name: www-authenticate
+
+    - kind: Rule
+      match: Host(`kubernetes-mcp-server.starry.blue`) && (PathPrefix(`/.well-known/`) || Path(`/healthz`))
+      priority: 10
+      services:
+        - name: kubernetes-mcp-server
+          port: http
+
+---
+# claude.ai は 401 の WWW-Authenticate にある resource_metadata からメタデータを探す。
+# サーバーはこれを付けないので、Traefik で置き換える。200 の応答に付いても、クライアントは無視する。
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: www-authenticate
+
+spec:
+  headers:
+    customResponseHeaders:
+      WWW-Authenticate: Bearer realm="Kubernetes MCP Server", resource_metadata="https://kubernetes-mcp-server.starry.blue/.well-known/oauth-protected-resource/mcp"

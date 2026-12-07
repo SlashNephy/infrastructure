@@ -1,5 +1,5 @@
 # kubernetes-mcp-server が検証するアクセストークンを発行する。
-# Claude Code などの MCP クライアントは秘密を持てないので Public クライアントとし、client_id を固定して事前に登録する。
+# 利用者は claude.ai のコネクタ。authentik は Dynamic Client Registration に対応しないので、client_id を固定して事前に登録する。
 apiVersion: authentik.starry.blue/v1alpha1
 kind: AuthentikApplication
 metadata:
@@ -27,8 +27,9 @@ spec:
     oauth2:
       accessCodeValidity: minutes=1
       accessTokenValidity: hours=1
-      clientType: Public
-      # Secret は無ければ operator が作る。client_id はサーバーの oauth_audience と一致させる。
+      clientType: Confidential
+      # Secret は無ければ operator が作る。client_secret はコネクタの登録時に claude.ai へ入力する。
+      # client_id はサーバーの oauth_audience と一致させる。
       credentials:
         clientID: kubernetes-mcp-server
         secretRef:
@@ -40,11 +41,11 @@ spec:
       # kube-apiserver はこれを利用者名とグループに使う。
       includeClaimsInIDToken: true
       issuerMode: PerProvider
-      # claude mcp add --callback-port 53682 で待ち受けるコールバック。
+      # claude.ai のコネクタのコールバック。
       redirectURIs:
         - matchingMode: Strict
           type: Authorization
-          url: http://localhost:53682/callback
+          url: https://claude.ai/api/mcp/auth_callback
       refreshTokenThreshold: seconds=0
       refreshTokenValidity: days=30
       scopes:

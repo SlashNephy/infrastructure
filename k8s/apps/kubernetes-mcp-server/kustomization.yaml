@@ -23,8 +23,9 @@ helmCharts:
         # 読み取り系のツールだけを登録する。クラスタ上の権限は resources/rbac.yaml の view で絞る。
         read_only: true
         require_oauth: true
-        # Traefik の背後では TLS を終端済みなので、公開 URL を明示しないとメタデータの resource が http:// になる。
-        server_url: https://kubernetes-mcp-server.starry.blue
+        # メタデータの resource に使う。claude.ai は resource が MCP の URL と完全に一致することを求める。
+        # 未設定だと、TLS を終端する Traefik の背後では http:// になる。
+        server_url: https://kubernetes-mcp-server.starry.blue/mcp
         # helm ツールセットは Helm の release (Secret) を読むが、Argo CD は helm template で描画するので release が無く、
         # view では Secret も読めないため有効にしない。
         toolsets:
