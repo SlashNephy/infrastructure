@@ -1,0 +1,58 @@
+# kubernetes-mcp-server が検証するアクセストークンを発行する。
+# Claude Code などの MCP クライアントは秘密を持てないので Public クライアントとし、client_id を固定して事前に登録する。
+apiVersion: authentik.starry.blue/v1alpha1
+kind: AuthentikApplication
+metadata:
+  name: kubernetes-mcp-server
+
+spec:
+  # クラスタ全体を読めるので、Argo CD の管理者に限る。
+  access:
+    rules:
+      - group:
+          name: ArgoCD/Admin
+  deletionPolicy: Delete
+  group: System
+  hideFromApplicationDashboard: true
+  name: Kubernetes MCP Server
+  provider:
+    name: Kubernetes MCP Server
+    flows:
+      authentication:
+        slug: sign-in
+      authorization:
+        slug: authorize
+      invalidation:
+        slug: default-provider-invalidation-flow
+    oauth2:
+      accessCodeValidity: minutes=1
+      accessTokenValidity: hours=1
+      clientType: Public
+      # Secret は無ければ operator が作る。client_id はサーバーの oauth_audience と一致させる。
+      credentials:
+        clientID: kubernetes-mcp-server
+        secretRef:
+          name: kubernetes-mcp-server-oidc
+      grantTypes:
+        - AuthorizationCode
+        - RefreshToken
+      # アクセストークンにも profile の claims (preferred_username, groups) を載せる。
+      # kube-apiserver はこれを利用者名とグループに使う。
+      includeClaimsInIDToken: true
+      issuerMode: PerProvider
+      # claude mcp add --callback-port 53682 で待ち受けるコールバック。
+      redirectURIs:
+        - matchingMode: Strict
+          type: Authorization
+          url: http://localhost:53682/callback
+      refreshTokenThreshold: seconds=0
+      refreshTokenValidity: days=30
+      scopes:
+        - scopeName: openid
+        - scopeName: profile
+        - scopeName: offline_access
+      # サーバーは ML-DSA の署名を検証できないので、ES256 の鍵で署名する。
+      signingKey:
+        name: id.starry.blue
+      subjectMode: HashedUserID
+  slug: kubernetes-mcp-server

@@ -80,6 +80,10 @@ spec:
             namespace: sakusaku-roppou
             path: k8s/apps/sakusaku-roppou
             project: apps
+          - name: kubernetes-mcp-server
+            namespace: kubernetes-mcp-server
+            path: k8s/apps/kubernetes-mcp-server
+            project: apps
 
           # cron
           - name: auto-claimer
