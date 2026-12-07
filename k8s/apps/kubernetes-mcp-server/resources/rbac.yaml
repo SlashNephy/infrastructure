@@ -14,3 +14,36 @@ subjects:
   - name: authentik:ArgoCD/Admin
     apiGroup: rbac.authorization.k8s.io
     kind: Group
+
+---
+# view はクラスタ全体のリソースを含まないので、Node の読み取りを足す。
+# nodes/proxy (ログや統計の取得) は kubelet の API を広く叩けるので付けない。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubernetes-mcp-server-node-reader
+
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+    verbs:
+      - get
+      - list
+      - watch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubernetes-mcp-server-node-reader
+
+roleRef:
+  name: kubernetes-mcp-server-node-reader
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+subjects:
+  - name: authentik:ArgoCD/Admin
+    apiGroup: rbac.authorization.k8s.io
+    kind: Group
