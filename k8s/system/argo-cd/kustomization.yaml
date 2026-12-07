@@ -110,6 +110,17 @@ patches:
             ports:
               - port: 8080
                 protocol: TCP
+          # argocd-mcp は利用者のトークンで API を呼ぶ。
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: argocd-mcp
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: argocd-mcp
+            ports:
+              - port: 8080
+                protocol: TCP
   - path: ./resources/patch-argocd-cm.yaml
   - path: ./resources/patch-argocd-cmd-params-cm.yaml
   - path: ./resources/patch-argocd-notifications-cm.yaml

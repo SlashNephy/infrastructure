@@ -84,6 +84,10 @@ spec:
             namespace: kubernetes-mcp-server
             path: k8s/apps/kubernetes-mcp-server
             project: apps
+          - name: argocd-mcp
+            namespace: argocd-mcp
+            path: k8s/apps/argocd-mcp
+            project: apps
 
           # cron
           - name: auto-claimer
