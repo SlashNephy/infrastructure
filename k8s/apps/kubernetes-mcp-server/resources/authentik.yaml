@@ -60,7 +60,7 @@ spec:
 
 ---
 # アクセストークンに署名する鍵。kubernetes-mcp-server と kube-apiserver の両方が検証する。
-# どちらも ML-DSA の署名を検証できないので、ECDSA (P-256、ES256) にする。
+# どちらも ML-DSA の署名を検証できないので、RSA (RS256) にする。
 # 鍵を替えると、その時点から古い鍵の署名は検証できなくなる。替えるときは別の名前で作り、参照を切り替える。
 apiVersion: authentik.starry.blue/v1alpha1
 kind: AuthentikCertificateKeyPair
@@ -68,6 +68,6 @@ metadata:
   name: kubernetes-mcp-server-signing
 
 spec:
-  algorithm: ECDSA
+  algorithm: RSA
   deletionPolicy: Delete
   name: kubernetes-mcp-server-signing
