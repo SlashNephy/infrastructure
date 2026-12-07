@@ -22,7 +22,7 @@ spec:
           # MEMO: リダイレクトループが発生するため、https を使用している
           port: https
           scheme: https
-          serversTransport: allow-insecure
+          serversTransport: argocd-server
       middlewares:
         - name: forward-auth-authentik
           namespace: authentik
@@ -47,6 +47,20 @@ spec:
           serversTransport: allow-insecure
 
 ---
+# argocd-server の証明書 (resources/certificate.yaml) を、同じ Secret の ca.crt にある CA で検証する。
+# Traefik は Pod の IP に接続するので、検証に使う名前を serverName で指定する。
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: argocd-server
+
+spec:
+  rootCAs:
+    - secret: argocd-server-tls
+  serverName: argo-cd-argocd-server.argo-cd.svc
+
+---
+# Webhook と /healthz の経路が使う。UI の経路で argocd-server の検証を確かめてから切り替えて消す。
 apiVersion: traefik.io/v1alpha1
 kind: ServersTransport
 metadata:
