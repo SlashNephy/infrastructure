@@ -1,0 +1,22 @@
+# argocd-server の TLS 証明書。argocd-server は argocd-server-tls の Secret があればそれを使い、更新も再起動なしで読み込む。
+# 無いあいだは argocd-secret の自己署名の証明書を使う。
+# クラスタ内のクライアント (argocd-mcp) が検証できるよう、Service 名を SAN に入れる。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: argocd-server-tls
+
+spec:
+  dnsNames:
+    - argo-cd-argocd-server
+    - argo-cd-argocd-server.argo-cd
+    - argo-cd-argocd-server.argo-cd.svc
+    - argo-cd-argocd-server.argo-cd.svc.cluster.local
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer
+  # argocd-server が既定で提示する TLS 1.2 の暗号スイートは RSA の鍵だけに対応する。
+  privateKey:
+    algorithm: RSA
+    size: 2048
+  secretName: argocd-server-tls

@@ -1,0 +1,18 @@
+# argocd-server の証明書を検証するための CA を、この namespace に配る。
+# trust-manager は入れていないので、同じ ClusterIssuer から証明書を発行し、その Secret の ca.crt だけを使う。
+# 証明書と鍵 (tls.crt, tls.key) はどこからも使わない。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal-ca-trust
+
+spec:
+  dnsNames:
+    - argocd-mcp.argocd-mcp.svc
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  secretName: internal-ca-trust

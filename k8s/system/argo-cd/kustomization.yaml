@@ -81,6 +81,7 @@ resources:
   - ./resources/application/nebula.yaml
   - ./resources/application/private.yaml
   - ./resources/authentik.yaml
+  - ./resources/certificate.yaml
   - ./resources/dns.yaml
   - ./resources/ingress.yaml
   - ./resources/namespace.yaml
@@ -107,6 +108,17 @@ patches:
                 podSelector:
                   matchLabels:
                     app.kubernetes.io/name: traefik
+            ports:
+              - port: 8080
+                protocol: TCP
+          # argocd-mcp は利用者のトークンで API を呼ぶ。
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: argocd-mcp
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: argocd-mcp
             ports:
               - port: 8080
                 protocol: TCP

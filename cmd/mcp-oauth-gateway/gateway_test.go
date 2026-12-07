@@ -1,0 +1,401 @@
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testAudience = "test-client"
+
+// testIssuer はディスカバリ文書と JWKS を返す、最小限の OIDC プロバイダ。
+type testIssuer struct {
+	server *httptest.Server
+	key    *ecdsa.PrivateKey
+}
+
+func newTestIssuer(t *testing.T) *testIssuer {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	issuer := &testIssuer{key: key}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                issuer.server.URL,
+			"authorization_endpoint":                issuer.server.URL + "/authorize",
+			"token_endpoint":                        issuer.server.URL + "/token",
+			"jwks_uri":                              issuer.server.URL + "/jwks",
+			"id_token_signing_alg_values_supported": []string{"ES256"},
+		})
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
+			{Key: &key.PublicKey, KeyID: "test", Algorithm: "ES256", Use: "sig"},
+		}})
+	})
+	issuer.server = httptest.NewServer(mux)
+	t.Cleanup(issuer.server.Close)
+
+	return issuer
+}
+
+func (i *testIssuer) sign(t *testing.T, key *ecdsa.PrivateKey, claims *jwt.Claims) string {
+	t.Helper()
+
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.ES256, Key: key},
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test"),
+	)
+	require.NoError(t, err)
+
+	token, err := jwt.Signed(signer).Claims(claims).Serialize()
+	require.NoError(t, err)
+	return token
+}
+
+func (i *testIssuer) validClaims() *jwt.Claims {
+	return &jwt.Claims{
+		Issuer:   i.server.URL,
+		Subject:  "user",
+		Audience: jwt.Audience{testAudience},
+		IssuedAt: jwt.NewNumericDate(time.Now()),
+		Expiry:   jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}
+}
+
+// upstreamRequest は上流が受け取ったリクエストを記録する。
+type upstreamRequest struct {
+	host    string
+	path    string
+	headers http.Header
+	body    string
+}
+
+func newTestGateway(t *testing.T, issuer *testIssuer) (http.Handler, <-chan *upstreamRequest) {
+	t.Helper()
+
+	received := make(chan *upstreamRequest, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		body, _ := io.ReadAll(r.Body)
+		received <- &upstreamRequest{host: r.Host, path: r.URL.Path, headers: r.Header.Clone(), body: string(body)}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	ctx := t.Context()
+	provider, err := oidc.NewProvider(ctx, issuer.server.URL)
+	require.NoError(t, err)
+
+	upstreamURL, err := url.Parse(upstream.URL)
+	require.NoError(t, err)
+	resourceURL, err := url.Parse("https://mcp.example.com/mcp")
+	require.NoError(t, err)
+
+	g, err := newGateway(provider, provider.Verifier(&oidc.Config{ClientID: testAudience}), &gatewayConfig{
+		Upstream:     upstreamURL,
+		Resource:     resourceURL,
+		ResourceName: "Test MCP",
+		Scopes:       []string{"openid", "profile"},
+		TokenHeader:  "X-Upstream-Token",
+		StripHeaders: []string{"X-Upstream-Base-Url"},
+	})
+	require.NoError(t, err)
+
+	return g.handler(), received
+}
+
+func TestGatewayAuthentication(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	const resourceMetadata = `resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`
+
+	tests := []struct {
+		name          string
+		authorization func(t *testing.T) string
+		wantStatus    int
+		// 401 のとき、WWW-Authenticate に含まれるべき文字列。
+		wantChallenge []string
+		// 401 のとき、WWW-Authenticate に含まれてはならない文字列。
+		wantNoChallenge []string
+	}{
+		{
+			name:            "no authorization header",
+			authorization:   func(*testing.T) string { return "" },
+			wantStatus:      http.StatusUnauthorized,
+			wantChallenge:   []string{`Bearer realm="Test MCP"`, resourceMetadata},
+			wantNoChallenge: []string{"invalid_token"},
+		},
+		{
+			name:            "non-bearer scheme",
+			authorization:   func(*testing.T) string { return "Basic dXNlcjpwYXNz" },
+			wantStatus:      http.StatusUnauthorized,
+			wantChallenge:   []string{resourceMetadata},
+			wantNoChallenge: []string{"invalid_token"},
+		},
+		{
+			name:          "malformed token",
+			authorization: func(*testing.T) string { return "Bearer not-a-jwt" },
+			wantStatus:    http.StatusUnauthorized,
+			wantChallenge: []string{resourceMetadata, `error="invalid_token"`},
+		},
+		{
+			name: "signed by an unknown key",
+			authorization: func(t *testing.T) string {
+				return "Bearer " + issuer.sign(t, otherKey, issuer.validClaims())
+			},
+			wantStatus:    http.StatusUnauthorized,
+			wantChallenge: []string{`error="invalid_token"`},
+		},
+		{
+			name: "issued by another issuer",
+			authorization: func(t *testing.T) string {
+				claims := issuer.validClaims()
+				claims.Issuer = "https://evil.example.com/"
+				return "Bearer " + issuer.sign(t, issuer.key, claims)
+			},
+			wantStatus:    http.StatusUnauthorized,
+			wantChallenge: []string{`error="invalid_token"`},
+		},
+		{
+			name: "issued for another audience",
+			authorization: func(t *testing.T) string {
+				claims := issuer.validClaims()
+				claims.Audience = jwt.Audience{"another-client"}
+				return "Bearer " + issuer.sign(t, issuer.key, claims)
+			},
+			wantStatus:    http.StatusUnauthorized,
+			wantChallenge: []string{`error="invalid_token"`},
+		},
+		{
+			name: "expired",
+			authorization: func(t *testing.T) string {
+				claims := issuer.validClaims()
+				claims.IssuedAt = jwt.NewNumericDate(time.Now().Add(-2 * time.Hour))
+				claims.Expiry = jwt.NewNumericDate(time.Now().Add(-time.Hour))
+				return "Bearer " + issuer.sign(t, issuer.key, claims)
+			},
+			wantStatus:    http.StatusUnauthorized,
+			wantChallenge: []string{`error="invalid_token"`},
+		},
+		{
+			name: "valid token",
+			authorization: func(t *testing.T) string {
+				return "Bearer " + issuer.sign(t, issuer.key, issuer.validClaims())
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name: "valid token with lowercase scheme",
+			authorization: func(t *testing.T) string {
+				return "bearer " + issuer.sign(t, issuer.key, issuer.validClaims())
+			},
+			wantStatus: http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, _ := newTestGateway(t, issuer)
+			request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{}`))
+			if authorization := tt.authorization(t); authorization != "" {
+				request.Header.Set("Authorization", authorization)
+			}
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			assert.Equal(t, tt.wantStatus, recorder.Code)
+			challenge := recorder.Header().Get("WWW-Authenticate")
+			for _, want := range tt.wantChallenge {
+				assert.Contains(t, challenge, want)
+			}
+			for _, unwanted := range tt.wantNoChallenge {
+				assert.NotContains(t, challenge, unwanted)
+			}
+		})
+	}
+}
+
+func TestGatewayForwardsVerifiedToken(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, received := newTestGateway(t, issuer)
+	token := issuer.sign(t, issuer.key, issuer.validClaims())
+
+	request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0"}`))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Origin", "https://claude.ai")
+	request.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	// クライアントが上流向けのヘッダーを直接送っても、上書き・除去されなければならない。
+	request.Header.Set("X-Upstream-Token", "forged")
+	request.Header.Set("X-Upstream-Base-Url", "https://evil.example.com")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	got := <-received
+	assert.Equal(t, "/mcp", got.path)
+	assert.Equal(t, `{"jsonrpc":"2.0"}`, got.body)
+	assert.True(t, strings.HasPrefix(got.host, "127.0.0.1:"), "host should be rewritten to the upstream: %s", got.host)
+	assert.Equal(t, []string{token}, got.headers.Values("X-Upstream-Token"))
+	assert.Empty(t, got.headers.Get("Authorization"))
+	assert.Empty(t, got.headers.Get("Origin"))
+	assert.Empty(t, got.headers.Get("X-Upstream-Base-Url"))
+	assert.Equal(t, "2025-06-18", got.headers.Get("Mcp-Protocol-Version"))
+}
+
+func TestGatewayMetadata(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, _ := newTestGateway(t, issuer)
+
+	tests := []struct {
+		name string
+		path string
+		want map[string]any
+	}{
+		{
+			name: "protected resource metadata for the endpoint",
+			path: "/.well-known/oauth-protected-resource/mcp",
+			want: map[string]any{
+				"resource":                 "https://mcp.example.com/mcp",
+				"authorization_servers":    []any{issuer.server.URL},
+				"scopes_supported":         []any{"openid", "profile"},
+				"bearer_methods_supported": []any{"header"},
+				"resource_name":            "Test MCP",
+			},
+		},
+		{
+			name: "protected resource metadata at the root",
+			path: "/.well-known/oauth-protected-resource",
+			want: map[string]any{
+				"resource":                 "https://mcp.example.com/mcp",
+				"authorization_servers":    []any{issuer.server.URL},
+				"scopes_supported":         []any{"openid", "profile"},
+				"bearer_methods_supported": []any{"header"},
+				"resource_name":            "Test MCP",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com"+tt.path, nil))
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &got))
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestGatewayAuthorizationServerMetadata(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, _ := newTestGateway(t, issuer)
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "RFC 8414", path: "/.well-known/oauth-authorization-server"},
+		{name: "OpenID Connect Discovery", path: "/.well-known/openid-configuration"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com"+tt.path, nil))
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &got))
+			assert.Equal(t, issuer.server.URL, got["issuer"])
+			assert.Equal(t, issuer.server.URL+"/authorize", got["authorization_endpoint"])
+		})
+	}
+}
+
+func TestGatewayRejectsUnknownPaths(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, _ := newTestGateway(t, issuer)
+	token := issuer.sign(t, issuer.key, issuer.validClaims())
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "upstream path other than the endpoint", path: "/messages"},
+		{name: "sub path of the endpoint", path: "/mcp/extra"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com"+tt.path, nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			assert.Equal(t, http.StatusNotFound, recorder.Code)
+		})
+	}
+}
+
+func TestGatewayReadiness(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+	handler, _ := newTestGateway(t, issuer)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com/readyz", nil))
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+}

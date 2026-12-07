@@ -23,5 +23,6 @@ helmCharts:
         enabled: true
 
 resources:
+  - ./resources/ca.yaml
   - ./resources/namespace.yaml
   - ./resources/secret.yaml

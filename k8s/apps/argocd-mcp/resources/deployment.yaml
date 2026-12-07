@@ -1,0 +1,145 @@
+# mcp-for-argocd は OAuth に対応しないので、前段のゲートウェイ (cmd/mcp-oauth-gateway) が authentik のトークンを検証する。
+# 検証したトークンは x-argocd-api-token に移し替えて渡し、mcp-for-argocd はそれで Argo CD の API を呼ぶ。
+# Argo CD は argocd-cm の oidc.config の発行者のトークンしか受け付けないので、claude.ai のコネクタには
+# argo-cd の OAuth クライアント (k8s/system/argo-cd/resources/authentik.yaml) を登録する。
+# 操作は利用者本人の Argo CD の権限で行われる。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-mcp
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argocd-mcp
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:e6d1797174648eb20846da924fec1c97055a41110294545be3fd0e373b5568f6
+          env:
+            - name: UPSTREAM_URL
+              value: http://127.0.0.1:3000
+            # argo-cd プロバイダの発行者。argocd-cm の oidc.config の issuer と一致させる。
+            # authentik の発行者はプロバイダごとに異なるので、この発行者のトークンの aud は必ず argo-cd のクライアントになる。
+            # client ID は argocd-secret にあり、この namespace からは読めないため、aud は検査しない。Argo CD が改めて検査する。
+            - name: ISSUER_URL
+              value: https://id.starry.blue/application/o/argo-cd/
+            # claude.ai は resource が MCP の URL と完全に一致することを求める。
+            - name: RESOURCE_URL
+              value: https://argocd-mcp.starry.blue/mcp
+            - name: RESOURCE_NAME
+              value: Argo CD MCP Server
+            # Argo CD の RBAC は groups を見る。authentik は groups を profile のスコープで載せる。
+            - name: SCOPES
+              value: openid,profile,offline_access
+            - name: TOKEN_HEADER
+              value: x-argocd-api-token
+            # 接続先の Argo CD を利用者に選ばせない。
+            - name: STRIP_HEADERS
+              value: x-argocd-base-url
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # mcp-for-argocd は loopback でだけ待ち受けるので、ゲートウェイ経由で確かめる。
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 65532
+            runAsUser: 65532
+
+        # https://github.com/argoproj-labs/mcp-for-argocd
+        - name: mcp-for-argocd
+          image: ghcr.io/argoproj-labs/mcp-for-argocd:0.9.0@sha256:dffc6c719d8635be2d5f2c8ad1c0178540325da4b40da0b373307e12b4c48f86
+          # 既定の待ち受けは 127.0.0.1 のままにして、ゲートウェイを通さずには届かないようにする。
+          # stateful だと Argo CD のトークンをセッションの開始時に固定してしまい、1 時間で切れた後も古いトークンを使い続ける。
+          # stateless にして、リクエストごとにゲートウェイが渡す最新のトークンを使わせる。
+          args:
+            - http
+            - --stateless
+            - --port
+            - "3000"
+          env:
+            - name: ARGOCD_BASE_URL
+              value: https://argo-cd-argocd-server.argo-cd.svc
+            # 書き込み系のツール (create, update, delete, sync, run_resource_action) を登録しない。
+            # Argo CD の RBAC では ArgoCD/Admin は role:admin なので、読み取り専用はこの設定だけが担保する。
+            - name: MCP_READ_ONLY
+              value: "true"
+            # argocd-server の証明書はクラスタ内の CA (k8s/system/cert-manager/resources/ca.yaml) が発行する。
+            # node はこの変数を起動時にだけ読むので、CA を更新したら Pod を再起動する。
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/internal-ca/ca.crt
+          volumeMounts:
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              memory: 96Mi
+          # loopback で待ち受けるので httpGet は届かない。コンテナの中の node から /healthz を呼ぶ。
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            # イメージの USER と同じ。
+            runAsGroup: 1000
+            runAsUser: 1000
+      volumes:
+        # CA の証明書だけを取り出し、同じ Secret の鍵はマウントしない。
+        - name: internal-ca
+          secret:
+            items:
+              - key: ca.crt
+                path: ca.crt
+            secretName: internal-ca-trust
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

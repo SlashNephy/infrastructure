@@ -47,6 +47,11 @@ spec:
         - matchingMode: Strict
           type: Authorization
           url: https://argocd.starry.blue/auth/callback
+        # argocd-mcp (k8s/apps/argocd-mcp) に接続する claude.ai のコネクタ。
+        # Argo CD は oidc.config の発行者のトークンしか受け付けないので、別のプロバイダを作らずにこのクライアントを共有する。
+        - matchingMode: Strict
+          type: Authorization
+          url: https://claude.ai/api/mcp/auth_callback
       refreshTokenThreshold: seconds=0
       refreshTokenValidity: days=30
       scopes:
