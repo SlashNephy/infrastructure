@@ -70,7 +70,7 @@ spec:
             runAsUser: 1000
       containers:
         - name: app
-          image: ghcr.io/justarchinet/archisteamfarm:7.0.1.0@sha256:dc933890a4d5406d3d98bfb5532d2bef306a44e9d21982057a0cd1bba4a492f0
+          image: ghcr.io/justarchinet/archisteamfarm:7.0.1.1@sha256:24053d481b54898ddbfb80702d48bd39bcbc6add31bbe328cb527565309d4b0a
           env:
             - name: TZ
               value: Asia/Tokyo
