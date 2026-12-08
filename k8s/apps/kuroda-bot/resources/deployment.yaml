@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: ghcr.io/slashnephy/kuroda-bot:master@sha256:f8dff14274bf1ee1ad7053462cfafc1447aa30b0a0f93625d3fd3486534ccfc7
+          image: ghcr.io/slashnephy/kuroda-bot:master@sha256:6e5505c7d511b4030696a7d09acafebf78b78817f0d9a95bc4e146a42f649632
           envFrom:
             - secretRef:
                 name: app-secret
