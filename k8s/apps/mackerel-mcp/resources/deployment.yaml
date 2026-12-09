@@ -20,7 +20,7 @@ spec:
       # 公式イメージのビルド済みのファイルを、supergateway のコンテナから読める場所に写す。
       initContainers:
         - name: copy-mackerel-mcp
-          image: ghcr.io/mackerelio-labs/mcp-server:0.11.1@sha256:0bc5fc26baa91d394c5a2566d22fed3bdd99dfbd7611ec8f3095f1dfaab48309
+          image: ghcr.io/mackerelio-labs/mcp-server:0.11.2@sha256:5326bba68ded06677aadf74ab5428255897f3910737621f6663779344afa7950
           command:
             - cp
             - -R
