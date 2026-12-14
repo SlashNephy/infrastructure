@@ -37,6 +37,9 @@ spec:
     requests:
       cpu: 100m
       memory: 512Mi
+  # 停止時の smart shutdown を飛ばし、すぐに fast shutdown に移る。kotatsu は接続を張り続けるので、smart shutdown は切断を待って時間切れまで続く。
+  # 1.31 から既定値は 0 だが、それより前に作った Cluster には旧既定値の 180 が残るため、明示する。
+  smartShutdownTimeout: 0
   storage:
     pvcTemplate:
       accessModes:
