@@ -70,7 +70,7 @@ spec:
 
         # https://github.com/OpenWonderLabs/switchbot-openapi-cli
         - name: switchbot
-          image: ghcr.io/slashnephy/switchbot-mcp:master@sha256:1ce61f70022d605a9bc60a24ea0c2df0170de7729ff48269d4bca6517644216e
+          image: ghcr.io/slashnephy/switchbot-mcp:master@sha256:ad403013b121c5ad05eb099973de7e83d220bb0b7d349f2a0b6342e907c3a45b
           # 既定の待ち受けは 127.0.0.1 のままにして、ゲートウェイを通さずには届かないようにする。
           args:
             - mcp
