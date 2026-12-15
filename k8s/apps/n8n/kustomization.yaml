@@ -13,15 +13,6 @@ helmCharts:
     includeCRDs: true
     valuesInline:
       config:
-        extraEnv:
-          - name: GENERIC_TIMEZONE
-            value: Asia/Tokyo
-          - name: N8N_DIAGNOSTICS_ENABLED
-            value: "false"
-          - name: N8N_VERSION_NOTIFICATIONS_ENABLED
-            value: "false"
-          - name: N8N_PROXY_HOPS
-            value: "1"
         timezone: Asia/Tokyo
       database:
         host: postgresql
@@ -30,6 +21,12 @@ helmCharts:
           key: password
       editor:
         url: https://n8n.starry.blue
+      env:
+        shared:
+          GENERIC_TIMEZONE: Asia/Tokyo
+          N8N_DIAGNOSTICS_ENABLED: "false"
+          N8N_PROXY_HOPS: "1"
+          N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
       extraVolumeMounts:
         - name: n8n-secret
           mountPath: /etc/n8n-secret
@@ -80,9 +77,6 @@ helmCharts:
       # worker と Redis を持たない standalone 構成で動かす。DB は外部の PostgreSQL を使う。
       queueMode:
         enabled: false
-      # チャート既定の Role は namespace 内の全 Secret の読み取りを許すが、n8n は Kubernetes API を使わない。
-      rbac:
-        create: false
       redis:
         enabled: false
       resources:
@@ -98,20 +92,13 @@ helmCharts:
         env:
           # n8n-secret のキー名はチャートの想定 (N8N_ENCRYPTION_KEY) と異なるため、ファイルとして渡す。
           N8N_ENCRYPTION_KEY_FILE: /etc/n8n-secret/encryption_key
-          N8N_HOST: n8n.starry.blue
-          N8N_PROTOCOL: https
       # RWO の PVC を使うため、新旧の Pod を並走させない。
       strategy:
         type: Recreate
-      # existingSecret が空だとチャートが毎回ランダムなトークンを生成し、Argo CD が常に差分を検出する。
-      # task runner の sidecar は無効なのでトークンは参照されない。有効化するときは n8n-secret に
-      # runners_auth_token を追加すること。
+      # チャート既定では task runner の sidecar が付き、認証用のトークンを Secret に用意する必要がある。
+      # sidecar を使わず、Code ノードのコードは n8n のコンテナ内で実行する。
       taskRunners:
-        authToken:
-          existingSecret: n8n-secret
-          existingSecretKey: runners_auth_token
-      webhook:
-        url: https://n8n.starry.blue
+        enabled: false
 
 resources:
   - ./resources/authentik.yaml
