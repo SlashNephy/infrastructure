@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: switchbot-mcp-device-history
+spec:
+  selector:
+    matchLabels:
+      name: switchbot-mcp-device-history
+  storageClassName: local
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: switchbot-mcp-device-history
+  labels:
+    name: switchbot-mcp-device-history
+
+spec:
+  storageClassName: local
+  accessModes:
+    - ReadWriteOnce
+  # switchbot は履歴をデバイスごとに最大 200 MB (50 MB のファイル 4 つ) まで残し、古いものから消す。
+  capacity:
+    storage: 2Gi
+  local:
+    path: /mnt/local/switchbot-mcp/device-history
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - lily
+  persistentVolumeReclaimPolicy: Retain

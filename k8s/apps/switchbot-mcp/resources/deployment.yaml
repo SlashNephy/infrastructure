@@ -8,6 +8,8 @@ metadata:
 
 spec:
   replicas: 1
+  strategy:
+    type: Recreate # 同じ履歴のファイルに 2 つの Pod から書き込ませない
   selector:
     matchLabels:
       app.kubernetes.io/name: switchbot-mcp
@@ -94,18 +96,23 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /home/nonroot/.switchbot
+            - name: device-history
+              mountPath: /home/nonroot/.switchbot/device-history
           resources:
             limits:
               memory: 512Mi
             requests:
               memory: 128Mi
-          # loopback で待ち受けるので httpGet は届かない。コンテナの中の node から /healthz を呼ぶ。
+          # loopback で待ち受けるので httpGet は届かない。コンテナの中の node から呼ぶ。
+          # 履歴は MQTT で届いた変化だけが記録される。switchbot は MQTT の接続を諦めると自分では繋ぎ直さず、/ready が 503 になる。
+          # 記録が止まったままにならないよう、5 分続いたら再起動させる。
           livenessProbe:
             exec:
               command:
                 - /nodejs/bin/node
                 - -e
-                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+                - "fetch('http://127.0.0.1:3000/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            failureThreshold: 10
             periodSeconds: 30
             timeoutSeconds: 10
           readinessProbe:
@@ -125,12 +132,17 @@ spec:
             runAsGroup: 65532
             runAsUser: 65532
       volumes:
-        # デバイス一覧のキャッシュ、API の呼び出し回数、デバイスの履歴が書かれる。Pod を作り直したら消えてよい。
+        # デバイス一覧のキャッシュと API の呼び出し回数が書かれる。Pod を作り直したら消えてよい。
         - name: data
           emptyDir: {}
+        - name: device-history
+          persistentVolumeClaim:
+            claimName: switchbot-mcp-device-history
       restartPolicy: Always
       automountServiceAccountToken: false
       securityContext:
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
