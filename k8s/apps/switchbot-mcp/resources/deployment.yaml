@@ -1,0 +1,136 @@
+# switchbot の HTTP モードの認証は固定の Bearer トークンだけで、OAuth に対応しない。
+# その前段のゲートウェイ (cmd/mcp-oauth-gateway) が authentik のトークンを検証する。
+# SwitchBot の API はアカウントのトークンで呼ぶので、ゲートウェイは利用者のトークンを上流に渡さない (TOKEN_HEADER を設定しない)。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: switchbot-mcp
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: switchbot-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: switchbot-mcp
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:e732b8bca11c4906e1145d89eedf495481d422b1858649055154e20564e0a0ba
+          env:
+            - name: UPSTREAM_URL
+              value: http://127.0.0.1:3000
+            - name: ISSUER_URL
+              value: https://id.starry.blue/application/o/switchbot-mcp/
+            # resources/authentik.yaml の client_id。
+            - name: AUDIENCE
+              value: switchbot-mcp
+            # claude.ai は resource が MCP の URL と完全に一致することを求める。
+            - name: RESOURCE_URL
+              value: https://switchbot-mcp.starry.blue/mcp
+            - name: RESOURCE_NAME
+              value: SwitchBot MCP Server
+            - name: SCOPES
+              value: openid,offline_access
+            # dev というプロファイルを選ぶと、解錠などの操作が confirm だけで実行できてしまう。クライアントに選ばせない。
+            # クエリの profile で選ぶほうは、resources/ingress.yaml で落とす。
+            - name: STRIP_HEADERS
+              value: X-SwitchBot-Profile
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # switchbot は loopback でだけ待ち受けるので、ゲートウェイ経由で確かめる。
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 65532
+            runAsUser: 65532
+
+        # https://github.com/OpenWonderLabs/switchbot-openapi-cli
+        - name: switchbot
+          image: ghcr.io/slashnephy/switchbot-mcp:master@sha256:1ce61f70022d605a9bc60a24ea0c2df0170de7729ff48269d4bca6517644216e
+          # 既定の待ち受けは 127.0.0.1 のままにして、ゲートウェイを通さずには届かないようにする。
+          args:
+            - mcp
+            - serve
+            - --port
+            - "3000"
+            # 参照と、デバイスの操作やシーンの実行だけを登録する。ポリシーやルールを管理するツールは登録しない。
+            - --tools
+            - default
+          env:
+            - name: SWITCHBOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: switchbot-api-token
+                  key: SWITCHBOT_OPEN_TOKEN
+            - name: SWITCHBOT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: switchbot-api-token
+                  key: SWITCHBOT_SECRET_KEY
+          volumeMounts:
+            - name: data
+              mountPath: /home/nonroot/.switchbot
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              memory: 128Mi
+          # loopback で待ち受けるので httpGet は届かない。コンテナの中の node から /healthz を呼ぶ。
+          livenessProbe:
+            exec:
+              command:
+                - /nodejs/bin/node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - /nodejs/bin/node
+                - -e
+                - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 65532
+            runAsUser: 65532
+      volumes:
+        # デバイス一覧のキャッシュ、API の呼び出し回数、デバイスの履歴が書かれる。Pod を作り直したら消えてよい。
+        - name: data
+          emptyDir: {}
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

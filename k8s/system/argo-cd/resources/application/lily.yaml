@@ -92,6 +92,10 @@ spec:
             namespace: mackerel-mcp
             path: k8s/apps/mackerel-mcp
             project: apps
+          - name: switchbot-mcp
+            namespace: switchbot-mcp
+            path: k8s/apps/switchbot-mcp
+            project: apps
 
           # cron
           - name: auto-claimer
