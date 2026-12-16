@@ -18,7 +18,7 @@ spec:
       containers:
         # https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder
         - name: ultrafeeder
-          image: ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest@sha256:2423ee45918bd365307be1ff65af676b0eb257214da879fb28ac859c8b5ef8d2
+          image: ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest@sha256:c16ede61ac8cc61e6f478d7e8bd22b3b5bc94f255cc776ae4e250589076cb28d
           env:
             - name: LOGLEVEL
               value: error
