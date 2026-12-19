@@ -1,0 +1,12 @@
+# audit webhook を送ってくるのは kube-apiserver (ホストのネットワーク) だけなので、Pod からの接続は全て拒否する。
+# Cilium はホストからの通信を既定で許可するため、kube-apiserver と kubelet の probe は届く。
+# Pod から偽の監査イベントを送り込まれると、通知を溢れさせたり紛らわしい通知を出したりできてしまう。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress
+
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress

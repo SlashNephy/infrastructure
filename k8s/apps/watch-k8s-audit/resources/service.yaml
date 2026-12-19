@@ -1,0 +1,18 @@
+# kube-apiserver は static pod (hostNetwork) で動き、クラスタの DNS を引けない。
+# audit webhook の送り先 (k8s/init/audit-webhook-kubeconfig.yaml) に IP を直接書くため、ClusterIP を固定する。
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+
+spec:
+  selector:
+    app: default
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+  clusterIP: 10.1.0.20
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack

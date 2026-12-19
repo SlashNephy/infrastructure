@@ -11,6 +11,7 @@ on:
       - cmd/restart-epgstation-deployment/**
       - cmd/update-image-digest/**
       - cmd/wait-for/**
+      - cmd/watch-k8s-audit/**
       - cmd/watch-k8s-events/**
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - cmd/restart-epgstation-deployment/**
       - cmd/update-image-digest/**
       - cmd/wait-for/**
+      - cmd/watch-k8s-audit/**
       - cmd/watch-k8s-events/**
   workflow_dispatch:
 

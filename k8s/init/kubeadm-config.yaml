@@ -36,6 +36,11 @@ apiServer:
       value: "5"
     - name: audit-log-maxage
       value: "7"
+    # 同じ監査ポリシーのイベントを webhook でも送り、watch-k8s-audit が重要な操作を Discord に通知する。
+    # 送り先は同じディレクトリの audit-webhook-kubeconfig.yaml を /etc/kubernetes/audit-webhook/kubeconfig.yaml に置く。
+    # 既定の batch モードは非同期で送るので、送り先が止まっても API のリクエストは待たされない (溢れた分は捨てられる)
+    - name: audit-webhook-config-file
+      value: /etc/kubernetes/audit-webhook/kubeconfig.yaml
     # etcd に書く Secret を暗号化する。鍵を含む設定は同じディレクトリの encryption-config.yaml を
     # ひな形にして /etc/kubernetes/enc/ に置く (配置と鍵の交換の手順はひな形に書いてある)
     - name: encryption-provider-config
@@ -60,6 +65,11 @@ apiServer:
       hostPath: /var/log/kubernetes/audit
       mountPath: /var/log/kubernetes/audit
       pathType: DirectoryOrCreate
+    - name: audit-webhook
+      hostPath: /etc/kubernetes/audit-webhook
+      mountPath: /etc/kubernetes/audit-webhook
+      pathType: Directory
+      readOnly: true
     # ファイルではなくディレクトリを渡す。ファイルの bind mount は、置き換えたファイルを追わない
     - name: encryption-config
       hostPath: /etc/kubernetes/enc
