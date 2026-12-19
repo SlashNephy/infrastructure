@@ -14,7 +14,7 @@ spec:
         spec:
           containers:
             - name: app
-              image: public.ecr.aws/docker/library/postgres:19.0-bookworm@sha256:6ce69b5c941d3b4216a299a612b9b823547ac47e947190e5541ea4be9ff9dab7
+              image: public.ecr.aws/docker/library/postgres:19.0-bookworm@sha256:4a7c215292cef3a2bfa4c9340285d8009d0cb99a4781729a7733ef229b509be7
               command:
                 - bash
                 - -c
