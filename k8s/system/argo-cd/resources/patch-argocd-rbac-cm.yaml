@@ -10,5 +10,6 @@ metadata:
 data:
   # https://github.com/argoproj/argo-cd/blob/master/assets/builtin-policy.csv
   policy.csv: |
-    g, Admin/ArgoCD, role:admin
-    g, Admin/ArgoCD/Readonly, role:readonly
+    # authentik が侵害されても Argo CD 経由でクラスタを変更されないよう、SSO では閲覧だけを許す。
+    # 変更は git か kubectl で行う。
+    g, Admin/ArgoCD, role:readonly
