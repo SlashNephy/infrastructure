@@ -13,7 +13,7 @@ spec:
         spec:
           containers:
             - name: app
-              image: public.ecr.aws/debian/debian:stable-slim@sha256:2d94c957a81ab9ec53327f94b5c84ea9227485326b8b68c966eed1d8793dbf4c
+              image: public.ecr.aws/debian/debian:stable-slim@sha256:3848ceb4b990c3e4a33a0597c5e60de14440d11f5ef60893ea1ad854aa38ca1a
               workingDir: /backup
               command:
                 - bash
