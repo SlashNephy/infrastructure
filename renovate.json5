@@ -3,17 +3,22 @@
   extends: [
     'local>SlashNephy/renovate-config',
   ],
+  // 脆弱性の修正は待たずに自動でマージする。minimumReleaseAge は vulnerabilityAlerts の既定で null になる
+  vulnerabilityAlerts: {
+    automerge: true,
+  },
   ignorePaths: [
     // 退役済みのマニフェストは更新しない
     'k8s/*/_retired/**',
   ],
   packageRules: [
-    // 重要コンポーネントの更新を迅速化
+    // 重要コンポーネントは、細工されたリリースをすぐに取り込まないよう 3 日だけ寝かせる。
+    // 既定 (7 日) より短くし、通常の修正は早めに入れる。脆弱性の修正は vulnerabilityAlerts で待たずに入る。
     {
       matchFileNames: [
         'k8s/system/**'
       ],
-      minimumReleaseAge: null,
+      minimumReleaseAge: '3 days',
     },
     // 自作イメージの更新を迅速化
     {
