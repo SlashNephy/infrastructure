@@ -130,10 +130,32 @@ func runFlusher(ctx context.Context, aggregator *Aggregator, interval time.Durat
 
 func flush(ctx context.Context, aggregator *Aggregator, sender func([]*discordgo.MessageEmbed) error) {
 	for _, batch := range BuildBatches(aggregator.Flush(time.Now())) {
-		if err := sender(batch.Embeds); err != nil {
-			// 送れなかった通知は捨てずに戻し、次の周期で送り直す
-			aggregator.Requeue(batch.Findings)
-			slog.ErrorContext(ctx, "failed to send Discord notification", slog.String("error", err.Error()), slog.Int("embeds", len(batch.Embeds)))
+		if err := sender(batch.Embeds); err == nil {
+			continue
+		} else if len(batch.Embeds) == 1 {
+			requeue(ctx, aggregator, batch.Findings, err)
+			continue
 		}
+
+		// 1 件の embed が拒否されただけで他の通知まで止まらないよう、1 件ずつ送り直す
+		for i, embed := range batch.Embeds {
+			if err := sender([]*discordgo.MessageEmbed{embed}); err != nil {
+				requeue(ctx, aggregator, batch.Findings[i:i+1], err)
+			}
+		}
+	}
+}
+
+// requeue は送れなかった通知を戻す。試みた回数が上限に達したものは、捨てたことをログに残す。
+func requeue(ctx context.Context, aggregator *Aggregator, findings []*Finding, err error) {
+	slog.ErrorContext(ctx, "failed to send Discord notification", slog.String("error", err.Error()), slog.Int("findings", len(findings)))
+	for _, finding := range aggregator.Requeue(findings) {
+		slog.ErrorContext(ctx, "dropped audit notification after retries",
+			slog.String("rule", string(finding.Rule)),
+			slog.String("user", finding.Event.User.Username),
+			slog.String("verb", finding.Event.Verb),
+			slog.String("auditID", finding.Event.AuditID),
+			slog.Int("count", finding.Count),
+		)
 	}
 }

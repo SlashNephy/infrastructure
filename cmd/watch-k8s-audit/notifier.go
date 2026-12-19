@@ -18,7 +18,12 @@ type Finding struct {
 	Event    *Event
 	Count    int
 	LastSeen time.Time
+	// Attempts は送信に失敗した回数。maxSendAttempts に達したら諦める
+	Attempts int
 }
+
+// maxSendAttempts は 1 件の通知の送信を試みる上限。送れない通知が溜まり続けないようにする
+const maxSendAttempts = 5
 
 // key は同じ操作の繰り返しをまとめるための識別子。
 func (f *Finding) key() string {
@@ -83,19 +88,43 @@ func (a *Aggregator) Add(rule Rule, event *Event, now time.Time) {
 	a.pending[key] = finding
 }
 
-// Requeue は送れなかった通知を戻し、次の Flush で送り直す。
-func (a *Aggregator) Requeue(findings []*Finding) {
+// Requeue は送れなかった通知を戻し、次の Flush で送り直す。試みた回数が上限に達したものは返す。
+func (a *Aggregator) Requeue(findings []*Finding) []*Finding {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	dropped := []*Finding{}
 	for _, finding := range findings {
+		finding.Attempts++
+		if finding.Attempts >= maxSendAttempts {
+			dropped = append(dropped, finding)
+			continue
+		}
+
 		key := finding.key()
+		// 送信中に届いて抑止に回った分も、戻す通知に足す
+		if state, ok := a.sent[key]; ok && state.suppressed != nil {
+			mergeFinding(finding, state.suppressed)
+		}
 		delete(a.sent, key)
+
 		if existing, ok := a.pending[key]; ok {
-			existing.Count += finding.Count
+			mergeFinding(existing, finding)
 			continue
 		}
 		a.pending[key] = finding
+	}
+
+	return dropped
+}
+
+// mergeFinding は src の回数を dst に足し、新しいほうのイベントを残す。
+func mergeFinding(dst, src *Finding) {
+	dst.Count += src.Count
+	dst.Attempts = max(dst.Attempts, src.Attempts)
+	if src.LastSeen.After(dst.LastSeen) {
+		dst.Event = src.Event
+		dst.LastSeen = src.LastSeen
 	}
 }
 
@@ -219,8 +248,8 @@ func buildEmbed(finding *Finding) *discordgo.MessageEmbed {
 		{Name: "Source IP", Value: orDash(strings.Join(event.SourceIPs, ", ")), Inline: true},
 		{Name: "User-Agent", Value: orDash(event.UserAgent), Inline: false},
 	}
-	if len(event.User.Groups) > 0 {
-		fields = append(fields, &discordgo.MessageEmbedField{Name: "Groups", Value: strings.Join(event.User.Groups, ", ")})
+	if groups := strings.Join(event.User.Groups, ", "); strings.TrimSpace(groups) != "" {
+		fields = append(fields, &discordgo.MessageEmbedField{Name: "Groups", Value: groups})
 	}
 
 	// 値はリクエストを送った側が決められるので、長い値で embed が上限を超えて送れなくならないよう切り詰める
@@ -252,7 +281,8 @@ func buildEmbed(finding *Finding) *discordgo.MessageEmbed {
 }
 
 func orDash(value string) string {
-	if value == "" {
+	// Discord は空白だけの値を受け付けない
+	if strings.TrimSpace(value) == "" {
 		return "-"
 	}
 

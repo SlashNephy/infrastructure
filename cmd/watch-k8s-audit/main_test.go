@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -363,7 +365,7 @@ func TestAggregatorRequeue(t *testing.T) {
 			findings := aggregator.Flush(now)
 			require.Len(t, findings, 1)
 
-			aggregator.Requeue(findings)
+			assert.Empty(t, aggregator.Requeue(findings))
 			if tt.addAfter {
 				aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now.Add(time.Second))
 			}
@@ -373,6 +375,122 @@ func TestAggregatorRequeue(t *testing.T) {
 				counts = append(counts, finding.Count)
 			}
 			assert.Equal(t, tt.wantCounts, counts)
+		})
+	}
+}
+
+func TestAggregatorRequeueLimits(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	configMap := &ObjectRef{Resource: "configmaps", Namespace: "default", Name: "app"}
+
+	tests := []struct {
+		name        string
+		failures    int
+		wantDropped int
+		wantPending int
+	}{
+		{name: "上限未満の失敗は送り直す", failures: maxSendAttempts - 1, wantDropped: 0, wantPending: 1},
+		{name: "上限に達したら諦めて返す", failures: maxSendAttempts, wantDropped: 1, wantPending: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			aggregator := NewAggregator(10 * time.Minute)
+			aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now)
+
+			dropped := []*Finding{}
+			for i := range tt.failures {
+				findings := aggregator.Flush(now.Add(time.Duration(i) * time.Minute))
+				require.Len(t, findings, 1)
+				dropped = aggregator.Requeue(findings)
+			}
+
+			assert.Len(t, dropped, tt.wantDropped)
+			assert.Len(t, aggregator.Flush(now.Add(time.Hour)), tt.wantPending)
+		})
+	}
+}
+
+func TestAggregatorRequeueKeepsSuppressed(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	configMap := &ObjectRef{Resource: "configmaps", Namespace: "default", Name: "app"}
+
+	tests := []struct {
+		name      string
+		wantCount int
+	}{
+		{name: "送信中に抑止へ回った分も戻す通知に足す", wantCount: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			aggregator := NewAggregator(10 * time.Minute)
+			aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now)
+			findings := aggregator.Flush(now)
+			// 送信の結果が出る前に同じ操作が届き、送信済みとして抑止に回る
+			aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now.Add(time.Second))
+			aggregator.Requeue(findings)
+
+			flushed := aggregator.Flush(now.Add(30 * time.Second))
+			require.Len(t, flushed, 1)
+			assert.Equal(t, tt.wantCount, flushed[0].Count)
+		})
+	}
+}
+
+func TestFlushIsolatesRejectedEmbed(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+
+	tests := []struct {
+		name        string
+		reject      string
+		wantSent    []string
+		wantPending int
+	}{
+		{name: "拒否された 1 件だけを戻し、他は送る", reject: "bad", wantSent: []string{"good"}, wantPending: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			aggregator := NewAggregator(10 * time.Minute)
+			for _, name := range []string{"good", "bad"} {
+				aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", &ObjectRef{Resource: "configmaps", Namespace: "default", Name: name}, 200), now)
+			}
+
+			sent := []string{}
+			sender := func(embeds []*discordgo.MessageEmbed) error {
+				for _, embed := range embeds {
+					for _, field := range embed.Fields {
+						if field.Name == "Object" && strings.HasSuffix(field.Value, "/"+tt.reject) {
+							return errors.New("rejected")
+						}
+					}
+				}
+				for _, embed := range embeds {
+					for _, field := range embed.Fields {
+						if field.Name == "Object" {
+							sent = append(sent, strings.TrimPrefix(field.Value, "default/"))
+						}
+					}
+				}
+				return nil
+			}
+
+			flush(t.Context(), aggregator, sender)
+			assert.Equal(t, tt.wantSent, sent)
+			assert.Len(t, aggregator.Flush(now.Add(time.Hour)), tt.wantPending)
 		})
 	}
 }
