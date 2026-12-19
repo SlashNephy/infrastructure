@@ -8,8 +8,6 @@ spec:
     rules:
       - group:
           name: Admin/ArgoCD
-      - group:
-          name: Admin/ArgoCD/Readonly
   adopt: IfMatch
   deletionPolicy: Delete
   group: System
@@ -80,8 +78,6 @@ spec:
     rules:
       - group:
           name: Admin/ArgoCD
-      - group:
-          name: Admin/ArgoCD/Readonly
   deletionPolicy: Delete
   group: System
   hideFromApplicationDashboard: true
