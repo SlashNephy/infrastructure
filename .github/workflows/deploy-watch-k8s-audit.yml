@@ -1,0 +1,25 @@
+name: Deploy watch-k8s-audit
+
+on:
+  push:
+    paths:
+      - cmd/watch-k8s-audit/**
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    uses: SlashNephy/actions/.github/workflows/build-docker-image.yml@4f8418a050cec08776dae7be3df42f5b13215933 # v1.0.2
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+      security-events: write
+    with:
+      context: cmd/watch-k8s-audit
+      image-name: ghcr.io/slashnephy/watch-k8s-audit
+      image-platforms: linux/amd64
+      dispatch-update-image-digest: true
+    secrets:
+      dispatch-app-private-key: ${{ secrets.DISPATCH_APP_PRIVATE_KEY }}
