@@ -10,8 +10,8 @@ metadata:
 data:
   # ログインは authentik の SSO に限る
   admin.enabled: "false"
-  exec.enabled: "true"
-  exec.shells: zsh,bash,ash,sh
+  # exec は使わない。cilium など特権 Pod に入ればノードの root に届くため、Argo CD からは許さない
+  exec.enabled: "false"
 
   helm.enabled: "true"
   kustomize.buildOptions: --enable-helm --load-restrictor LoadRestrictionsNone
