@@ -34,11 +34,12 @@ spec:
                 runAsGroup: 1001
                 runAsNonRoot: true
                 runAsUser: 1001
+          # PodSecurity restricted は hostPath を許さないので、バックアップの CronJob と同じ PVC をマウントする。
+          # PV は local (RWO) だが、ノードが 1 つなので同時にマウントできる。
           volumes:
             - name: backup
-              hostPath:
-                path: /mnt/local/authentik/postgres-backup
-                type: Directory
+              persistentVolumeClaim:
+                claimName: authentik-postgresql-pgdumpall
           restartPolicy: Never
           securityContext:
             seccompProfile:
