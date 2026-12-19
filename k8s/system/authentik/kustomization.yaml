@@ -25,6 +25,16 @@ helmCharts:
         secret_key: dummy
       geoip:
         accountId: dummy
+        # イメージの既定は root。namespace の PodSecurity restricted を満たすよう、authentik と同じ uid で動かす。
+        # 書き込み先の /geoip は emptyDir なので、uid を変えても書ける。
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
         enabled: true
         licenseKey: dummy
       global:
@@ -40,6 +50,14 @@ helmCharts:
           # https://www.cloudflare.com/ips-v4 https://www.cloudflare.com/ips-v6
           - name: AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS
             value: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fe80::/10,::1/128,fd00::/104,173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32"
+        # namespace の PodSecurity restricted を満たす。uid 1000 はイメージの authentik ユーザー
+        securityContext:
+          fsGroup: 1000
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
       postgresql:
         auth:
           password: dummy
@@ -77,6 +95,13 @@ helmCharts:
               cpu: 100m
               memory: 320Mi
       server:
+        # server は Kubernetes API を使わないので、トークンをマウントしない
+        automountServiceAccountToken: false
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         ingress:
           enabled: false
         # liveness の既定 timeout 3s では、ノードが混み合ったときに 2 台が揃って再起動される
@@ -92,6 +117,7 @@ helmCharts:
           requests:
             cpu: 100m
             memory: 768Mi
+        serviceAccountName: default
         # Telegraf は Pod Annotation による検出しかサポートしていない
         # TODO: メトリックが正しく収集できていない
         # https://github.com/SlashNephy/infrastructure/issues/5601
@@ -100,7 +126,19 @@ helmCharts:
         #   prometheus.io/scheme: http
         #   prometheus.io/path: /metrics
         #   prometheus.io/port: "9300"
+      # chart の ServiceAccount は、outpost を Deployment として自動で作るための Role
+      # (authentik namespace の Deployment / Secret の作成・削除) を持つ。outpost は組み込みのものしか使わないので作らない。
+      # worker が RCE を受けたときに、namespace 内へ任意の Pod を作れる経路を断つ。
+      serviceAccount:
+        create: false
       worker:
+        # Kubernetes API を使わないので、トークンをマウントしない
+        automountServiceAccountToken: false
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         # probe の ak healthcheck は Django を起動する exec probe で、平常時でも 0.5s 前後、
         # ノードが混み合うと 1s を超える。既定の 3s ではタイムアウトして Unhealthy イベントが出る。
         livenessProbe:
@@ -117,6 +155,9 @@ helmCharts:
           requests:
             cpu: 100m
             memory: 256Mi
+        # chart の ServiceAccount を作らないと、worker は存在しない SA を参照してしまう。
+        # 同名の SA を resources/service-account.yaml で作り、Pod の参照先を変えずに権限だけを外す。
+        serviceAccountName: authentik
         startupProbe:
           timeoutSeconds: 10
 
@@ -131,6 +172,7 @@ resources:
   - ./resources/pv-postgres-backup.yaml
   - ./resources/pv-postgres.yaml
   - ./resources/secret.yaml
+  - ./resources/service-account.yaml
 
 patches:
   # authentik / authentik-postgresql Secret は 1Password で管理されるので自動で作成されるシークレットを空にする
