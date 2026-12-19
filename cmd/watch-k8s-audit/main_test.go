@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +32,13 @@ func TestClassify(t *testing.T) {
 	plainPod := &PodObject{Kind: "Pod", Spec: PodSpec{Containers: []Container{{Name: "app"}}}}
 
 	withBody := func(event *Event, body *PodObject) *Event {
-		event.RequestObject = body
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		event.RequestObject = raw
+		return event
+	}
+	withRawBody := func(event *Event, raw string) *Event {
+		event.RequestObject = json.RawMessage(raw)
 		return event
 	}
 	withStage := func(event *Event, stage string) *Event {
@@ -73,8 +80,12 @@ func TestClassify(t *testing.T) {
 		{name: "authentik のユーザーによる拒否された変更も通知する", event: newEvent("authentik:nocturna", "delete", configMap, 403), expected: RuleHumanWrite, matched: true},
 		{name: "人による読み取りは通知しない", event: newEvent("kubernetes-admin", "get", configMap, 200)},
 		{name: "ServiceAccount による変更は通知しない", event: newEvent("system:serviceaccount:ns:sa", "patch", configMap, 200)},
-		{name: "なりすまし先の ServiceAccount で判定する", event: impersonating(newEvent("kubernetes-admin", "patch", configMap, 200), "system:serviceaccount:ns:sa")},
-		{name: "なりすまし先の人で判定する", event: impersonating(newEvent("system:serviceaccount:ns:sa", "get", secret, 200), "kubernetes-admin"), expected: RuleSecretRead, matched: true},
+		{name: "人が ServiceAccount になりすました変更も人による変更として通知する", event: impersonating(newEvent("kubernetes-admin", "patch", configMap, 200), "system:serviceaccount:ns:sa"), expected: RuleHumanWrite, matched: true},
+		{name: "ServiceAccount が人になりすました Secret の読み取りを通知する", event: impersonating(newEvent("system:serviceaccount:ns:sa", "get", secret, 200), "kubernetes-admin"), expected: RuleSecretRead, matched: true},
+		{name: "kube-apiserver になりすました RBAC の変更は除外しない", event: impersonating(newEvent("system:serviceaccount:ns:sa", "create", clusterRoleBinding, 201), "system:apiserver"), expected: RuleRBAC, matched: true},
+		{name: "コントローラになりすましたホストアクセスの Pod の作成は除外しない", event: impersonating(withBody(newEvent("system:serviceaccount:ns:sa", "create", pods, 201), privilegedPod), "system:serviceaccount:kube-system:daemonset-controller"), expected: RuleHostPod, matched: true},
+		{name: "人がなりすました読み取りを通知する", event: impersonating(newEvent("kubernetes-admin", "get", configMap, 200), "system:serviceaccount:ns:sa"), expected: RuleImpersonation, matched: true},
+		{name: "本文を読めない Pod の作成は通知する", event: withRawBody(newEvent("system:serviceaccount:ns:sa", "create", pods, 201), `{"spec":"broken"}`), expected: RuleHostPod, matched: true},
 		{name: "完了していないステージは見ない", event: withStage(newEvent("kubernetes-admin", "create", exec, 101), "ResponseStarted")},
 	}
 
@@ -195,6 +206,17 @@ func TestHandler(t *testing.T) {
 			wantFound:  1,
 		},
 		{name: "壊れた本文は 400 を返す", method: http.MethodPost, path: "/audit", body: `{`, wantStatus: http.StatusBadRequest},
+		{
+			name:   "形の違うイベントがあっても他のイベントは捨てない",
+			method: http.MethodPost,
+			path:   "/audit",
+			body: `{"items":[
+				{"auditID":"bad","stage":"ResponseComplete","verb":["not","a","string"]},
+				{"auditID":"a","stage":"ResponseComplete","verb":"patch","user":{"username":"kubernetes-admin"},"objectRef":{"resource":"configmaps","namespace":"default","name":"app"},"responseStatus":{"code":200}}
+			]}`,
+			wantStatus: http.StatusOK,
+			wantFound:  1,
+		},
 		{name: "ヘルスチェックは 200 を返す", method: http.MethodGet, path: "/healthz", wantStatus: http.StatusOK},
 		{name: "audit は POST だけを受ける", method: http.MethodGet, path: "/audit", wantStatus: http.StatusMethodNotAllowed},
 	}
@@ -215,11 +237,12 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-func TestBuildEmbeds(t *testing.T) {
+func TestBuildBatches(t *testing.T) {
 	t.Parallel()
 
 	event := newEvent("kubernetes-admin", "create", &ObjectRef{Resource: "pods", Namespace: "default", Name: "app", Subresource: "exec"}, 101)
 	event.UserAgent = strings.Repeat("a", 500)
+	event.SourceIPs = []string{strings.Repeat("1", 5000)}
 
 	tests := []struct {
 		name      string
@@ -238,7 +261,7 @@ func TestBuildEmbeds(t *testing.T) {
 				"Count":      "3",
 				"Status":     "101",
 				"User-Agent": strings.Repeat("a", 199) + "…",
-				"Source IP":  "-",
+				"Source IP":  strings.Repeat("1", 199) + "…",
 			},
 		},
 	}
@@ -247,7 +270,9 @@ func TestBuildEmbeds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			embeds := BuildEmbeds(tt.findings)
+			batches := BuildBatches(tt.findings)
+			require.Len(t, batches, 1)
+			embeds := batches[0].Embeds
 			require.Len(t, embeds, 1)
 			assert.Equal(t, tt.wantTitle, embeds[0].Title)
 
@@ -258,6 +283,96 @@ func TestBuildEmbeds(t *testing.T) {
 			for name, value := range tt.wantField {
 				assert.Equal(t, value, fields[name], name)
 			}
+		})
+	}
+}
+
+func TestBuildBatchesSplit(t *testing.T) {
+	t.Parallel()
+
+	finding := func(name string) *Finding {
+		event := newEvent("kubernetes-admin", "patch", &ObjectRef{Resource: "configmaps", Namespace: "default", Name: name}, 200)
+		event.UserAgent = strings.Repeat("a", 500)
+		event.SourceIPs = []string{strings.Repeat("1", 500)}
+		return &Finding{Rule: RuleHumanWrite, Event: event, Count: 1}
+	}
+
+	tests := []struct {
+		name      string
+		count     int
+		wantSizes []int
+	}{
+		{name: "10 件までは 1 回で送る", count: 3, wantSizes: []int{3}},
+		{name: "文字数の上限を超えないように分ける", count: 25, wantSizes: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			findings := []*Finding{}
+			for i := range tt.count {
+				findings = append(findings, finding(strings.Repeat("x", i+1)))
+			}
+
+			batches := BuildBatches(findings)
+			total := 0
+			for _, batch := range batches {
+				size := 0
+				for _, embed := range batch.Embeds {
+					size += embedChars(embed)
+				}
+				assert.LessOrEqual(t, size, maxCharsPerMessage)
+				assert.LessOrEqual(t, len(batch.Embeds), maxEmbedsPerMessage)
+				assert.Len(t, batch.Findings, len(batch.Embeds))
+				total += len(batch.Embeds)
+			}
+			assert.Equal(t, tt.count, total)
+			if tt.wantSizes != nil {
+				sizes := []int{}
+				for _, batch := range batches {
+					sizes = append(sizes, len(batch.Embeds))
+				}
+				assert.Equal(t, tt.wantSizes, sizes)
+			}
+		})
+	}
+}
+
+func TestAggregatorRequeue(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	configMap := &ObjectRef{Resource: "configmaps", Namespace: "default", Name: "app"}
+
+	tests := []struct {
+		name       string
+		addAfter   bool
+		wantCounts []int
+	}{
+		{name: "送れなかった通知は次の取り出しで送り直す", wantCounts: []int{1}},
+		{name: "戻した後に同じ操作が来たら回数を足す", addAfter: true, wantCounts: []int{2}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			aggregator := NewAggregator(10 * time.Minute)
+			aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now)
+			findings := aggregator.Flush(now)
+			require.Len(t, findings, 1)
+
+			aggregator.Requeue(findings)
+			if tt.addAfter {
+				aggregator.Add(RuleHumanWrite, newEvent("kubernetes-admin", "patch", configMap, 200), now.Add(time.Second))
+			}
+
+			counts := []int{}
+			for _, finding := range aggregator.Flush(now.Add(30 * time.Second)) {
+				counts = append(counts, finding.Count)
+			}
+			assert.Equal(t, tt.wantCounts, counts)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -9,21 +10,23 @@ import (
 // EventList は kube-apiserver の audit webhook が送る audit.k8s.io/v1 EventList のうち、判定に使う部分。
 // k8s.io/apiserver は依存が大きいので、必要なフィールドだけを定義する。
 type EventList struct {
-	Items []*Event `json:"items"`
+	// 1 件の形が想定と違っても他のイベントを捨てないよう、1 件ずつ decode する
+	Items []json.RawMessage `json:"items"`
 }
 
 type Event struct {
-	AuditID                  string          `json:"auditID"`
-	Stage                    string          `json:"stage"`
-	RequestURI               string          `json:"requestURI"`
-	Verb                     string          `json:"verb"`
-	User                     UserInfo        `json:"user"`
-	ImpersonatedUser         *UserInfo       `json:"impersonatedUser,omitempty"`
-	SourceIPs                []string        `json:"sourceIPs"`
-	UserAgent                string          `json:"userAgent"`
-	ObjectRef                *ObjectRef      `json:"objectRef,omitempty"`
-	ResponseStatus           *ResponseStatus `json:"responseStatus,omitempty"`
-	RequestObject            *PodObject      `json:"requestObject,omitempty"`
+	AuditID          string          `json:"auditID"`
+	Stage            string          `json:"stage"`
+	RequestURI       string          `json:"requestURI"`
+	Verb             string          `json:"verb"`
+	User             UserInfo        `json:"user"`
+	ImpersonatedUser *UserInfo       `json:"impersonatedUser,omitempty"`
+	SourceIPs        []string        `json:"sourceIPs"`
+	UserAgent        string          `json:"userAgent"`
+	ObjectRef        *ObjectRef      `json:"objectRef,omitempty"`
+	ResponseStatus   *ResponseStatus `json:"responseStatus,omitempty"`
+	// RequestObject は Pod の作成を判定するときだけ decode する。Pod 以外の本文で decode に失敗しないようにする
+	RequestObject            json.RawMessage `json:"requestObject,omitempty"`
 	RequestReceivedTimestamp time.Time       `json:"requestReceivedTimestamp"`
 }
 
@@ -84,12 +87,13 @@ type Volume struct {
 type Rule string
 
 const (
-	RuleAnonymous  Rule = "匿名のアクセス"
-	RuleExec       Rule = "Pod への exec / attach / port-forward"
-	RuleRBAC       Rule = "RBAC の変更"
-	RuleHostPod    Rule = "ホストにアクセスできる Pod の直接作成"
-	RuleSecretRead Rule = "人による Secret の読み取り"
-	RuleHumanWrite Rule = "人による変更"
+	RuleAnonymous     Rule = "匿名のアクセス"
+	RuleImpersonation Rule = "人によるなりすまし"
+	RuleExec          Rule = "Pod への exec / attach / port-forward"
+	RuleRBAC          Rule = "RBAC の変更"
+	RuleHostPod       Rule = "ホストにアクセスできる Pod の直接作成"
+	RuleSecretRead    Rule = "人による Secret の読み取り"
+	RuleHumanWrite    Rule = "人による変更"
 )
 
 var writeVerbs = []string{"create", "update", "patch", "delete", "deletecollection"}
@@ -107,29 +111,36 @@ var workloadControllers = []string{
 // Classify は監査イベントが通知の対象かを判定する。
 func Classify(event *Event) (Rule, bool) {
 	// 完了したリクエストだけを見る。exec は ResponseStarted でも届くが、ResponseComplete と重複する
-	if event.Stage != "ResponseComplete" || event.ObjectRef == nil && event.User.Username != "system:anonymous" {
+	if event.Stage != "ResponseComplete" {
 		return "", false
 	}
 
-	username := effectiveUsername(event)
+	// 除外の判定には、なりすます前の本当のユーザーを使う。なりすまし先を除外の対象 (コントローラなど) に
+	// 合わせるだけで通知を逃れられないようにする
+	realUser := event.User.Username
+	impersonated := event.ImpersonatedUser != nil && event.ImpersonatedUser.Username != ""
+	human := isHuman(realUser) || impersonated && isHuman(event.ImpersonatedUser.Username)
 	isWrite := slices.Contains(writeVerbs, event.Verb)
 
 	switch {
-	case username == "system:anonymous" && succeeded(event):
+	case (realUser == "system:anonymous" || impersonated && event.ImpersonatedUser.Username == "system:anonymous") && succeeded(event):
 		return RuleAnonymous, true
 	case event.ObjectRef == nil:
 		return "", false
 	case isExecLike(event.ObjectRef) && succeeded(event):
 		return RuleExec, true
-	case event.ObjectRef.APIGroup == "rbac.authorization.k8s.io" && isWrite && succeeded(event) && username != "system:apiserver":
+	case event.ObjectRef.APIGroup == "rbac.authorization.k8s.io" && isWrite && succeeded(event) && (realUser != "system:apiserver" || impersonated):
 		return RuleRBAC, true
-	case isHostPodCreation(event) && succeeded(event) && !slices.Contains(workloadControllers, username):
+	case isHostPodCreation(event) && succeeded(event) && (!slices.Contains(workloadControllers, realUser) || impersonated):
 		return RuleHostPod, true
-	case event.ObjectRef.Resource == "secrets" && event.ObjectRef.APIGroup == "" && slices.Contains([]string{"get", "list", "watch"}, event.Verb) && isHuman(username) && succeeded(event):
+	case event.ObjectRef.Resource == "secrets" && event.ObjectRef.APIGroup == "" && slices.Contains([]string{"get", "list", "watch"}, event.Verb) && human && succeeded(event):
 		return RuleSecretRead, true
 	// 人による変更は、拒否されたものも試みとして通知する
-	case isWrite && isHuman(username):
+	case isWrite && human:
 		return RuleHumanWrite, true
+	// 人がなりすまして読み取ったものは、成功したときだけ通知する
+	case impersonated && isHuman(realUser) && succeeded(event):
+		return RuleImpersonation, true
 	default:
 		return "", false
 	}
@@ -161,11 +172,17 @@ func isExecLike(ref *ObjectRef) bool {
 
 func isHostPodCreation(event *Event) bool {
 	ref := event.ObjectRef
-	if ref.Resource != "pods" || ref.APIGroup != "" || ref.Subresource != "" || event.Verb != "create" || event.RequestObject == nil {
+	if ref.Resource != "pods" || ref.APIGroup != "" || ref.Subresource != "" || event.Verb != "create" || len(event.RequestObject) == 0 {
 		return false
 	}
 
-	spec := event.RequestObject.Spec
+	var pod PodObject
+	if err := json.Unmarshal(event.RequestObject, &pod); err != nil {
+		// 本文を読めない Pod の作成は、見逃さないよう通知する側に倒す
+		return true
+	}
+
+	spec := pod.Spec
 	if spec.HostNetwork || spec.HostPID || spec.HostIPC {
 		return true
 	}

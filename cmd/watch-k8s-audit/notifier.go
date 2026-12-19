@@ -28,7 +28,7 @@ func (f *Finding) key() string {
 	}
 
 	return strings.Join([]string{
-		string(f.Rule), effectiveUsername(f.Event), f.Event.Verb,
+		string(f.Rule), f.Event.User.Username, effectiveUsername(f.Event), f.Event.Verb,
 		ref.APIGroup, ref.Resource, ref.Subresource, ref.Namespace, ref.Name,
 	}, "\x00")
 }
@@ -83,6 +83,22 @@ func (a *Aggregator) Add(rule Rule, event *Event, now time.Time) {
 	a.pending[key] = finding
 }
 
+// Requeue は送れなかった通知を戻し、次の Flush で送り直す。
+func (a *Aggregator) Requeue(findings []*Finding) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for _, finding := range findings {
+		key := finding.key()
+		delete(a.sent, key)
+		if existing, ok := a.pending[key]; ok {
+			existing.Count += finding.Count
+			continue
+		}
+		a.pending[key] = finding
+	}
+}
+
 // Flush は送るべき通知を、古い順に取り出す。取り出したものは送信済みとして記録する。
 func (a *Aggregator) Flush(now time.Time) []*Finding {
 	a.mu.Lock()
@@ -115,16 +131,53 @@ func (a *Aggregator) Flush(now time.Time) []*Finding {
 	return findings
 }
 
-const maxEmbedsPerMessage = 10
+// Discord の embed の上限。https://discord.com/developers/docs/resources/message#embed-object-embed-limits
+const (
+	maxEmbedsPerMessage = 10
+	maxCharsPerMessage  = 6000
+	maxFieldValueChars  = 1024
+)
 
-// BuildEmbeds は通知を Discord の embed に変換する。
-func BuildEmbeds(findings []*Finding) []*discordgo.MessageEmbed {
-	embeds := make([]*discordgo.MessageEmbed, 0, len(findings))
+// Batch は 1 回の送信にまとめる embed と、その元になった通知。
+type Batch struct {
+	Embeds   []*discordgo.MessageEmbed
+	Findings []*Finding
+}
+
+// BuildBatches は通知を Discord の embed に変換し、1 回の送信の上限 (件数と文字数) に収まるように分ける。
+func BuildBatches(findings []*Finding) []*Batch {
+	batches := []*Batch{}
+	current := &Batch{}
+	size := 0
 	for _, finding := range findings {
-		embeds = append(embeds, buildEmbed(finding))
+		embed := buildEmbed(finding)
+		embedSize := embedChars(embed)
+		if len(current.Embeds) > 0 && (len(current.Embeds) >= maxEmbedsPerMessage || size+embedSize > maxCharsPerMessage) {
+			batches = append(batches, current)
+			current = &Batch{}
+			size = 0
+		}
+		current.Embeds = append(current.Embeds, embed)
+		current.Findings = append(current.Findings, finding)
+		size += embedSize
+	}
+	if len(current.Embeds) > 0 {
+		batches = append(batches, current)
 	}
 
-	return embeds
+	return batches
+}
+
+func embedChars(embed *discordgo.MessageEmbed) int {
+	size := len([]rune(embed.Title)) + len([]rune(embed.Description))
+	if embed.Footer != nil {
+		size += len([]rune(embed.Footer.Text))
+	}
+	for _, field := range embed.Fields {
+		size += len([]rune(field.Name)) + len([]rune(field.Value))
+	}
+
+	return size
 }
 
 func buildEmbed(finding *Finding) *discordgo.MessageEmbed {
@@ -164,10 +217,19 @@ func buildEmbed(finding *Finding) *discordgo.MessageEmbed {
 		{Name: "Object", Value: orDash(object), Inline: true},
 		{Name: "Count", Value: fmt.Sprintf("%d", finding.Count), Inline: true},
 		{Name: "Source IP", Value: orDash(strings.Join(event.SourceIPs, ", ")), Inline: true},
-		{Name: "User-Agent", Value: truncate(orDash(event.UserAgent), 200), Inline: false},
+		{Name: "User-Agent", Value: orDash(event.UserAgent), Inline: false},
 	}
 	if len(event.User.Groups) > 0 {
-		fields = append(fields, &discordgo.MessageEmbedField{Name: "Groups", Value: truncate(strings.Join(event.User.Groups, ", "), 300)})
+		fields = append(fields, &discordgo.MessageEmbedField{Name: "Groups", Value: strings.Join(event.User.Groups, ", ")})
+	}
+
+	// 値はリクエストを送った側が決められるので、長い値で embed が上限を超えて送れなくならないよう切り詰める
+	for _, field := range fields {
+		limit := 200
+		if field.Name == "User" || field.Name == "Object" || field.Name == "Groups" {
+			limit = 300
+		}
+		field.Value = truncate(field.Value, min(limit, maxFieldValueChars))
 	}
 
 	color := 0xFF9900 // オレンジ
@@ -181,11 +243,11 @@ func buildEmbed(finding *Finding) *discordgo.MessageEmbed {
 	}
 
 	return &discordgo.MessageEmbed{
-		Title:     string(finding.Rule),
+		Title:     truncate(string(finding.Rule), 256),
 		Color:     color,
 		Fields:    fields,
 		Timestamp: timestamp.Format(time.RFC3339),
-		Footer:    &discordgo.MessageEmbedFooter{Text: event.AuditID},
+		Footer:    &discordgo.MessageEmbedFooter{Text: truncate(event.AuditID, 100)},
 	}
 }
 

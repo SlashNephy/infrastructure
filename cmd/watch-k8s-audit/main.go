@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 	"time"
 
@@ -90,12 +89,20 @@ func newHandler(aggregator *Aggregator, now func() time.Time) http.Handler {
 			return
 		}
 
-		matched := 0
-		for _, event := range list.Items {
-			if rule, ok := Classify(event); ok {
-				aggregator.Add(rule, event, now())
+		matched, invalid := 0, 0
+		for _, raw := range list.Items {
+			var event Event
+			if err := json.Unmarshal(raw, &event); err != nil {
+				invalid++
+				continue
+			}
+			if rule, ok := Classify(&event); ok {
+				aggregator.Add(rule, &event, now())
 				matched++
 			}
+		}
+		if invalid > 0 {
+			slog.WarnContext(r.Context(), "skipped audit events that could not be decoded", slog.Int("invalid", invalid))
 		}
 		if matched > 0 {
 			slog.InfoContext(r.Context(), "audit events matched", slog.Int("received", len(list.Items)), slog.Int("matched", matched))
@@ -122,10 +129,11 @@ func runFlusher(ctx context.Context, aggregator *Aggregator, interval time.Durat
 }
 
 func flush(ctx context.Context, aggregator *Aggregator, sender func([]*discordgo.MessageEmbed) error) {
-	embeds := BuildEmbeds(aggregator.Flush(time.Now()))
-	for chunk := range slices.Chunk(embeds, maxEmbedsPerMessage) {
-		if err := sender(chunk); err != nil {
-			slog.ErrorContext(ctx, "failed to send Discord notification", slog.String("error", err.Error()), slog.Int("embeds", len(chunk)))
+	for _, batch := range BuildBatches(aggregator.Flush(time.Now())) {
+		if err := sender(batch.Embeds); err != nil {
+			// 送れなかった通知は捨てずに戻し、次の周期で送り直す
+			aggregator.Requeue(batch.Findings)
+			slog.ErrorContext(ctx, "failed to send Discord notification", slog.String("error", err.Error()), slog.Int("embeds", len(batch.Embeds)))
 		}
 	}
 }
