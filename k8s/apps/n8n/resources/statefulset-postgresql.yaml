@@ -22,7 +22,7 @@ spec:
         - name: postgresql
           # bookworm (glibc 2.36) に固定する。既存 DB は libc の en_US.UTF-8 照合で collation version 2.36 が
           # 記録されており、glibc が変わると索引の並び順が食い違う恐れがある。
-          image: public.ecr.aws/docker/library/postgres:19.0-bookworm@sha256:4a7c215292cef3a2bfa4c9340285d8009d0cb99a4781729a7733ef229b509be7
+          image: public.ecr.aws/docker/library/postgres:19.0-bookworm@sha256:b6dbb022a3832df5910dc1e70e02ac21439eac242e6e7a0e0efb9a4a2e79bc63
           args:
             - -c
             - config_file=/etc/postgresql/postgresql.conf
