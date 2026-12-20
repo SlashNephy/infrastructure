@@ -1,0 +1,186 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: falco
+
+helmCharts:
+  # syscall を見る Falco。ノードごとに 1 つ動かす。
+  # 誤検知を潰すまでは検知を stdout にだけ出す。stdout は otel-agent が Mackerel のログに送る
+  # https://github.com/falcosecurity/charts/tree/master/charts/falco
+  - name: falco
+    releaseName: falco
+    namespace: falco
+    version: 9.2.2
+    repo: https://falcosecurity.github.io/charts
+    valuesInline:
+      collectors:
+        containerEngine:
+          # lily のランタイムは CRI-O だけ。使わないエンジンのソケットを探しに行かせない
+          engines:
+            bpm:
+              enabled: false
+            containerd:
+              enabled: false
+            cri:
+              enabled: true
+              sockets:
+                - /run/crio/crio.sock
+            docker:
+              enabled: false
+            libvirt_lxc:
+              enabled: false
+            lxc:
+              enabled: false
+            podman:
+              enabled: false
+        # Pod 名と namespace は container プラグインがコンテナのラベルから取れるので、k8s-metacollector は入れない
+        kubernetes:
+          enabled: false
+      driver:
+        kind: modern_ebpf
+        modernEbpf:
+          # privileged にせず、BPF / PERFMON / SYS_RESOURCE / SYS_PTRACE の capability だけで動かす
+          leastPrivileged: true
+      falco:
+        json_output: true
+        # informational 以下のルールは最初から捨てる
+        priority: notice
+      falcoctl:
+        artifact:
+          # ルールはクラスタの中で勝手に更新させず、このリポジトリの変更で上げる
+          follow:
+            enabled: false
+        config:
+          artifact:
+            install:
+              refs:
+                - falco-rules:5.2.0 # renovate: depName=ghcr.io/falcosecurity/rules/falco-rules
+      resources:
+        limits:
+          memory: 1Gi
+        requests:
+          cpu: 100m
+          memory: 384Mi
+
+  # kube-apiserver の audit webhook を受ける Falco。syscall の Falco と分け、eBPF の不調で監査の通知が止まらないようにする
+  # https://github.com/falcosecurity/charts/blob/master/charts/falco/values-k8saudit.yaml
+  - name: falco
+    releaseName: falco-audit
+    namespace: falco
+    version: 9.2.2
+    repo: https://falcosecurity.github.io/charts
+    valuesInline:
+      collectors:
+        enabled: false
+      controller:
+        deployment:
+          # audit webhook の送り先は 1 つの ClusterIP なので、複数にするとイベントが分散するだけになる
+          replicas: 1
+        kind: deployment
+      driver:
+        enabled: false
+      falco:
+        http_output:
+          enabled: true
+          url: http://falcosidekick.falco.svc:2801/
+        json_output: true
+        load_plugins:
+          - k8saudit
+          - json
+        plugins:
+          - name: k8saudit
+            init_config:
+              # 既定の 256KiB を超えるイベントは捨てられる。Pod の作成は本文ごと送るので、大きな Pod で検知を逃れられないようにする
+              maxEventSize: 4194304
+            library_path: libk8saudit.so
+            open_params: http://:9765/audit
+          - name: json
+            init_config: ""
+            library_path: libjson.so
+        priority: warning
+        rules_files:
+          - /etc/falco/rules.d
+      falcoctl:
+        artifact:
+          follow:
+            enabled: false
+        config:
+          artifact:
+            install:
+              # ルールは rules/k8s-audit.yaml で自前に書くので、k8saudit-rules は入れない
+              refs:
+                - k8saudit:0.18.0 # renovate: depName=ghcr.io/falcosecurity/plugins/plugin/k8saudit
+                - json:0.7.4 # renovate: depName=ghcr.io/falcosecurity/plugins/plugin/json
+      mounts:
+        volumeMounts:
+          - name: k8s-audit-rules
+            mountPath: /etc/falco/rules.d
+            readOnly: true
+        volumes:
+          - name: k8s-audit-rules
+            configMap:
+              name: falco-audit-rules
+      resources:
+        limits:
+          memory: 256Mi
+        requests:
+          cpu: 10m
+          memory: 64Mi
+      # kube-apiserver は static Pod (hostNetwork) で動き、クラスタの DNS を引けない。
+      # 送り先 (k8s/init/audit-webhook-kubeconfig.yaml) に IP を直接書くため、ClusterIP を固定する
+      services:
+        - name: webhook
+          clusterIP: 10.1.0.20
+          ipFamilies:
+            - IPv4
+          ipFamilyPolicy: SingleStack
+          ports:
+            - name: http
+              port: 8080
+              protocol: TCP
+              targetPort: 9765
+
+  # Falco の検知を Discord に送る。1.0.0 系 (Falcosidekick v3) は values の互換がないので 0.x を使う
+  # https://github.com/falcosecurity/charts/tree/master/charts/falcosidekick
+  - name: falcosidekick
+    releaseName: falcosidekick
+    namespace: falco
+    version: 0.14.3
+    repo: https://falcosecurity.github.io/charts
+    valuesInline:
+      config:
+        discord:
+          minimumpriority: warning
+        # DISCORD_WEBHOOKURL を 1Password から渡す
+        existingSecret: falcosidekick-discord
+      podSecurityContext:
+        fsGroup: 1234
+        runAsNonRoot: true
+        runAsUser: 1234
+        seccompProfile:
+          type: RuntimeDefault
+      replicaCount: 1
+      resources:
+        limits:
+          memory: 64Mi
+        requests:
+          cpu: 5m
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        readOnlyRootFilesystem: true
+    # helm test 用の Pod は Argo CD では使わない
+    skipTests: true
+
+resources:
+  - ./resources/namespace.yaml
+  - ./resources/network-policy.yaml
+  - ./resources/secret.yaml
+
+configMapGenerator:
+  - name: falco-audit-rules
+    files:
+      - ./rules/k8s-audit.yaml
+

@@ -146,6 +146,17 @@
       ],
       datasourceTemplate: 'docker',
     },
+    // Falco の falcoctl が取得するルールとプラグイン (OCI アーティファクト)
+    {
+      customType: 'regex',
+      managerFilePatterns: [
+        'k8s/system/falco/kustomization.yaml',
+      ],
+      matchStrings: [
+        '-\\s+[a-z0-9-]+:(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s+# renovate: depName=(?<depName>\\S+)',
+      ],
+      datasourceTemplate: 'docker',
+    },
     // kustomize マネージャーは helmCharts[].valuesInline 内のイメージを拾わない
     {
       customType: 'regex',

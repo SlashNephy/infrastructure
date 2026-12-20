@@ -1,0 +1,157 @@
+# kube-apiserver の監査イベントのうち、気づくべき操作を通知する。
+# falcosecurity/plugins の k8saudit-rules は使わず、Lily で通知したいものだけを定義する。
+# rule_matching: first なので、1 つのイベントは上から最初に当たったルールだけで通知される。
+
+- required_engine_version: 0.65.0
+
+# 送信元の IP は json プラグインで読む。k8saudit の ka.sourceips は requestObject 側を読むため、監査イベントの sourceIPs が取れない
+- required_plugin_versions:
+    - name: k8saudit
+      version: 0.18.0
+    - name: json
+      version: 0.7.0
+
+# 完了したリクエストだけを見る。exec は ResponseStarted でも届くが、ResponseComplete と重複する
+- condition: (ka.stage = ResponseComplete)
+
+  macro: lily_audit_complete
+# exec などのプロトコル切り替え (101) も成功に含める
+- condition: (ka.response.code startswith 1 or ka.response.code startswith 2 or ka.response.code startswith 3)
+
+  macro: lily_audit_succeeded
+- items: [create, update, patch, delete, deletecollection]
+
+  list: lily_audit_write_verbs
+- condition: (ka.verb in (lily_audit_write_verbs))
+
+  macro: lily_audit_write
+- condition: (ka.target.resource exists)
+
+  macro: lily_audit_has_target
+# コア API グループ (/api/v1/...) のリソース
+- condition: (ka.uri startswith /api/)
+
+  macro: lily_audit_core_group
+- condition: (ka.uri startswith /apis/rbac.authorization.k8s.io/)
+
+  macro: lily_audit_rbac_group
+- condition: (ka.impuser.name exists and ka.impuser.name != "")
+
+  macro: lily_audit_impersonated
+# ServiceAccount・ノード・コントロールプレーンのコンポーネント以外のユーザー。
+# kubeadm の admin.conf (kubernetes-admin) や、OIDC で認証したユーザーが当たる
+- condition: (ka.user.name exists and ka.user.name != "" and not ka.user.name startswith "system:")
+
+  macro: lily_audit_real_user_human
+- condition: (lily_audit_impersonated and not ka.impuser.name startswith "system:")
+
+  macro: lily_audit_impersonated_user_human
+# 除外の判定には、なりすます前の本当のユーザーを使う。なりすまし先を除外の対象に合わせるだけで通知を逃れられないようにする
+- condition: (lily_audit_real_user_human or lily_audit_impersonated_user_human)
+
+  macro: lily_audit_human
+# Deployment などから Pod を作る組み込みのコントローラ。これらが作る Pod は元のワークロードの定義に従うので、直接作成としては扱わない
+- items:
+    - system:serviceaccount:kube-system:replicaset-controller
+    - system:serviceaccount:kube-system:daemonset-controller
+    - system:serviceaccount:kube-system:statefulset-controller
+    - system:serviceaccount:kube-system:job-controller
+    - system:kube-controller-manager
+
+  list: lily_audit_workload_controllers
+- condition: >
+    (ka.req.pod.host_network = true
+    or ka.req.pod.host_pid = true
+    or ka.req.pod.host_ipc = true
+    or ka.req.pod.volumes.volume_type intersects (hostPath)
+    or ka.req.pod.containers.privileged intersects (true)
+    or ka.req.pod.initContainers.privileged intersects (true))
+
+  macro: lily_audit_host_access_pod
+- condition: >
+    lily_audit_complete and lily_audit_succeeded
+    and (ka.user.name = "system:anonymous" or ka.impuser.name = "system:anonymous")
+  desc: 匿名のユーザーによるリクエストが成功した
+  output: >
+    匿名のアクセス (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb uri=%ka.uri code=%ka.response.code
+    source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: CRITICAL
+  rule: Lily Anonymous Request Allowed
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_core_group
+    and ka.target.resource = pods and ka.target.subresource in (exec, attach, portforward)
+  desc: Pod への exec / attach / port-forward が成功した
+  output: >
+    Pod への %ka.target.subresource (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name ns=%ka.target.namespace pod=%ka.target.name
+    command=%ka.uri.param[command] source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Pod Exec
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_rbac_group and lily_audit_write
+    and (ka.user.name != "system:apiserver" or lily_audit_impersonated)
+  desc: RBAC のリソースが変更された。kube-apiserver 自身による既定のロールの調整は除く
+  output: >
+    RBAC の変更 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
+    ns=%ka.target.namespace name=%ka.target.name source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily RBAC Modified
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_core_group
+    and ka.verb = create and ka.target.resource = pods and not ka.target.subresource exists
+    and (not ka.user.name in (lily_audit_workload_controllers) or lily_audit_impersonated)
+    and lily_audit_host_access_pod
+  desc: ホストにアクセスできる Pod (特権・hostPath・hostNetwork など) がワークロードのコントローラ以外から作られた
+  output: >
+    ホストにアクセスできる Pod の直接作成 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name ns=%ka.target.namespace
+    pod=%ka.resp.name images=%ka.req.pod.containers.image host_network=%ka.req.pod.host_network host_pid=%ka.req.pod.host_pid
+    host_ipc=%ka.req.pod.host_ipc host_paths=%ka.req.pod.volumes.hostpath source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Host Access Pod Created Directly
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_core_group and lily_audit_human
+    and ka.target.resource = secrets and ka.verb in (get, list, watch)
+  desc: 人が Secret を読み取った
+  output: >
+    人による Secret の読み取り (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb ns=%ka.target.namespace
+    name=%ka.target.name source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Secret Read By Human
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+# 拒否されたものも試みとして通知する
+- condition: >
+    lily_audit_complete and lily_audit_has_target and lily_audit_write and lily_audit_human
+  desc: 人がリソースを変更した、または変更しようとした
+  output: >
+    人による変更 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
+    ns=%ka.target.namespace name=%ka.target.name code=%ka.response.code source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Write By Human
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+# 人がなりすまして読み取ったものは、成功したときだけ通知する
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_has_target
+    and lily_audit_impersonated and lily_audit_real_user_human
+  desc: 人が別のユーザーになりすましてリクエストした
+  output: >
+    人によるなりすまし (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
+    ns=%ka.target.namespace name=%ka.target.name source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Impersonation By Human
+  source: k8s_audit
+  tags: [lily, k8s_audit]

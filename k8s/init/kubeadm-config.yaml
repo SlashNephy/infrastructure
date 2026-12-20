@@ -36,7 +36,7 @@ apiServer:
       value: "5"
     - name: audit-log-maxage
       value: "7"
-    # 同じ監査ポリシーのイベントを webhook でも送り、watch-k8s-audit が重要な操作を Discord に通知する。
+    # 同じ監査ポリシーのイベントを webhook でも送り、Falco (k8s/system/falco) が重要な操作を Discord に通知する。
     # 送り先は同じディレクトリの audit-webhook-kubeconfig.yaml を /etc/kubernetes/audit-webhook/kubeconfig.yaml に置く。
     # 既定の batch モードは非同期で送るので、送り先が止まっても API のリクエストは待たされない (溢れた分は捨てられる)
     - name: audit-webhook-config-file
