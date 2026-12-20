@@ -45,7 +45,7 @@ spec:
             runAsUser: 100
       containers:
         - name: gateway
-          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:cb5e6f3ff9cc36876f921d043442f2acf57c752eeaf46e422439c7f2f36f0c56
+          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:086093bf9fae489730e0d47aff087c9e9330f22b30577fa813d2112447df33a0
           env:
             - name: UPSTREAM_URL
               value: http://127.0.0.1:3000
