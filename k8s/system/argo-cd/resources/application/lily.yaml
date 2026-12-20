@@ -100,6 +100,10 @@ spec:
             namespace: switchbot-mcp
             path: k8s/apps/switchbot-mcp
             project: apps
+          - name: discord-mcp
+            namespace: discord-mcp
+            path: k8s/apps/discord-mcp
+            project: apps
 
           # cron
           - name: auto-claimer

@@ -1,0 +1,167 @@
+# mcp-discord は Streamable HTTP で待ち受け、Discord のゲートウェイに常駐して接続する。
+# その前段のゲートウェイ (cmd/mcp-oauth-gateway) が authentik のトークンを検証する。
+# Discord の API はボットのトークンで呼ぶので、ゲートウェイは利用者のトークンを上流に渡さない (TOKEN_HEADER を設定しない)。
+# mcp-discord は固定の Bearer トークンを要求する。Pod の起動ごとに作り、ゲートウェイと mcp-discord だけが読む。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: discord-mcp
+
+spec:
+  replicas: 1
+  # Discord への接続とセッションを Pod が抱えるので、同時に 2 つ動かさない。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: discord-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: discord-mcp
+    spec:
+      initContainers:
+        # https://github.com/barryyip0625/mcp-discord
+        - name: generate-upstream-token
+          image: barryy625/mcp-discord:1.5.4@sha256:bc4057106211d019b7bd65642b7f20bb7e51db5b1620ab55bd75d4098c8f9812
+          command:
+            - node
+            - -e
+            - "require('fs').writeFileSync('/run/upstream-token/token', require('crypto').randomBytes(32).toString('hex'), { mode: 0o440 })"
+          volumeMounts:
+            - name: upstream-token
+              mountPath: /run/upstream-token
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 1000
+            runAsUser: 1000
+      containers:
+        - name: gateway
+          image: ghcr.io/slashnephy/mcp-oauth-gateway:master@sha256:086093bf9fae489730e0d47aff087c9e9330f22b30577fa813d2112447df33a0
+          env:
+            - name: UPSTREAM_URL
+              value: http://127.0.0.1:3000
+            - name: ISSUER_URL
+              value: https://id.starry.blue/application/o/discord-mcp/
+            # resources/authentik.yaml の client_id。
+            - name: AUDIENCE
+              value: discord-mcp
+            # claude.ai は resource が MCP の URL と完全に一致することを求める。
+            - name: RESOURCE_URL
+              value: https://discord-mcp.starry.blue/mcp
+            - name: RESOURCE_NAME
+              value: Discord MCP Server
+            - name: SCOPES
+              value: openid,offline_access
+            - name: UPSTREAM_BEARER_TOKEN_FILE
+              value: /run/upstream-token/token
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: upstream-token
+              mountPath: /run/upstream-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # mcp-discord には /healthz が無いので、ゲートウェイの /readyz は使えない。上流は mcp-discord のコンテナの probe で確かめる。
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            # 上流のトークンのファイルは mcp-discord と同じ node グループ (1000) でだけ読めるので、グループをそろえる。
+            runAsGroup: 1000
+            runAsUser: 65532
+
+        - name: mcp-discord
+          image: barryy625/mcp-discord:1.5.4@sha256:bc4057106211d019b7bd65642b7f20bb7e51db5b1620ab55bd75d4098c8f9812
+          # トークンをプロセスの引数に載せないよう、環境変数で渡す。
+          command:
+            - sh
+            - -c
+            - |
+              MCP_AUTH_TOKEN="$(cat /run/upstream-token/token)"
+              export MCP_AUTH_TOKEN
+              exec node build/app.js --transport http --port 3000
+          env:
+            # ゲートウェイを通さずには届かないようにする。
+            - name: MCP_HTTP_HOST
+              value: 127.0.0.1
+            - name: DISCORD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: discord-bot-token
+                  key: DISCORD_BOT_TOKEN
+          volumeMounts:
+            - name: upstream-token
+              mountPath: /run/upstream-token
+              readOnly: true
+          resources:
+            limits:
+              memory: 384Mi
+            requests:
+              memory: 128Mi
+          # loopback で待ち受けるので httpGet は届かない。認証の無いリクエストに 401 を返せば、待ち受けている。
+          # Discord へのログインの成否は反映しない。
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/mcp').then((r) => process.exit(r.status === 401 ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:3000/mcp').then((r) => process.exit(r.status === 401 ? 0 : 1), () => process.exit(1))"
+            periodSeconds: 10
+            timeoutSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            # イメージは root で動くので、node イメージの node ユーザーにする。
+            runAsGroup: 1000
+            runAsUser: 1000
+      volumes:
+        - name: upstream-token
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
