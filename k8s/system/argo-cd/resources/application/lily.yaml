@@ -198,6 +198,10 @@ spec:
             namespace: metrics-server
             path: k8s/system/metrics-server
             project: system
+          - name: falco
+            namespace: falco
+            path: k8s/system/falco
+            project: system
 
   template:
     metadata:
