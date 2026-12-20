@@ -22,6 +22,8 @@ type gateway struct {
 	proxy    *httputil.ReverseProxy
 	upstream *url.URL
 	client   *http.Client
+	// 上流のリクエストの Authorization に載せる値。空なら載せない。
+	upstreamAuthorization string
 
 	resource                    *url.URL
 	resourceMetadata            []byte
@@ -36,6 +38,8 @@ type gatewayConfig struct {
 	Scopes       []string
 	TokenHeader  string
 	StripHeaders []string
+	// 上流が要求する固定の Bearer トークン。空なら上流へ Authorization を渡さない。
+	UpstreamBearerToken string
 }
 
 type tokenContextKey struct{}
@@ -69,9 +73,15 @@ func newGateway(provider *oidc.Provider, verifier *oidc.IDTokenVerifier, config 
 		Path: "/.well-known/oauth-protected-resource" + config.Resource.Path,
 	})
 
+	var upstreamAuthorization string
+	if config.UpstreamBearerToken != "" {
+		upstreamAuthorization = "Bearer " + config.UpstreamBearerToken
+	}
+
 	g := &gateway{
 		verifier:                    verifier,
 		upstream:                    config.Upstream,
+		upstreamAuthorization:       upstreamAuthorization,
 		client:                      &http.Client{Timeout: 5 * time.Second},
 		resource:                    config.Resource,
 		resourceMetadata:            resourceMetadata,
@@ -95,6 +105,10 @@ func newGateway(provider *oidc.Provider, verifier *oidc.IDTokenVerifier, config 
 			r.Out.Header.Del("Origin")
 			for _, header := range config.StripHeaders {
 				r.Out.Header.Del(header)
+			}
+			// 利用者のトークンとは別に、上流が自前の認証を持つときはゲートウェイの固定のトークンで通る。
+			if g.upstreamAuthorization != "" {
+				r.Out.Header.Set("Authorization", g.upstreamAuthorization)
 			}
 			// 上流が利用者のトークンを使わない (自前の認証情報で外部の API を呼ぶ) なら、トークンを渡さない。
 			if config.TokenHeader == "" {
@@ -144,6 +158,9 @@ func (g *gateway) readyz(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if g.upstreamAuthorization != "" {
+		request.Header.Set("Authorization", g.upstreamAuthorization)
 	}
 
 	response, err := g.client.Do(request)
