@@ -128,10 +128,18 @@
   source: k8s_audit
   tags: [lily, k8s_audit]
 
+# RBAC を変えるのが仕事のユーザー。kube-apiserver は既定のロールを調整し、Argo CD は Git にマージされた変更を当て、
+# garbage collector は削除に伴って finalizer を外す。Argo CD の同期では一度に多くの変更が来て、Discord の送信の上限を超える
+- items:
+    - system:apiserver
+    - system:serviceaccount:argo-cd:argocd-application-controller
+    - system:serviceaccount:kube-system:generic-garbage-collector
+  list: lily_audit_rbac_managers
+
 - condition: >
     lily_audit_complete and lily_audit_succeeded and lily_audit_rbac_group and lily_audit_write
-    and (ka.user.name != "system:apiserver" or lily_audit_impersonated)
-  desc: RBAC のリソースが変更された。kube-apiserver 自身による既定のロールの調整は除く
+    and (not ka.user.name in (lily_audit_rbac_managers) or lily_audit_impersonated)
+  desc: RBAC のリソースが変更された。RBAC を変えるのが仕事のユーザーによる変更は除く
   output: >
     RBAC の変更 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
     ns=%ka.target.namespace name=%ka.target.name source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
