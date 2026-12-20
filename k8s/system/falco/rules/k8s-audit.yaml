@@ -63,9 +63,9 @@
   list: lily_audit_workload_controllers
 # コンテナの外に手が届く capability を足したコンテナ (init / ephemeral を含む)。
 # k8saudit の add_capabilities はコンテナごとに配列を 1 つの文字列で返し、要素では比べられないので、Pod の spec を JSON のまま見る。
-# Falco の regex は全体一致なので、前後を .* で受ける
+# Falco の regex は全体一致で (?i) も使えないので、前後を .* で受け、大文字にそろえてから CAP_ の有無を問わずに照らす
 - condition: >
-    (jevt.value[/requestObject/spec] regex '.*"add":\\[[^\\]]*"(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|DAC_READ_SEARCH|NET_ADMIN|BPF|PERFMON)".*')
+    (toupper(jevt.value[/requestObject/spec]) regex '.*"ADD":\\[[^\\]]*"(CAP_)?(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|DAC_READ_SEARCH|NET_ADMIN|BPF|PERFMON)".*')
   macro: lily_audit_host_capabilities_added
 - condition: >
     (ka.req.pod.host_network = true
