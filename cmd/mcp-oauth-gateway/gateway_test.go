@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,11 +92,29 @@ type upstreamRequest struct {
 	body    string
 }
 
-func newTestGateway(t *testing.T, issuer *testIssuer, tokenHeader string) (http.Handler, <-chan *upstreamRequest) {
+// testUpstreamToken は、上流が固定の Bearer トークンを要求するときの値。
+const testUpstreamToken = "upstream-secret"
+
+func newTestGateway(t *testing.T, issuer *testIssuer, tokenHeader string, options ...func(*gatewayConfig)) (http.Handler, <-chan *upstreamRequest) {
 	t.Helper()
+
+	config := &gatewayConfig{
+		ResourceName: "Test MCP",
+		Scopes:       []string{"openid", "profile"},
+		TokenHeader:  tokenHeader,
+		StripHeaders: []string{"X-Upstream-Base-Url"},
+	}
+	for _, option := range options {
+		option(config)
+	}
 
 	received := make(chan *upstreamRequest, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 固定のトークンを要求する上流は、トークンが無ければヘルスチェックにも応じない。
+		if config.UpstreamBearerToken != "" && r.Header.Get("Authorization") != "Bearer "+config.UpstreamBearerToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if r.URL.Path == "/healthz" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -116,14 +136,9 @@ func newTestGateway(t *testing.T, issuer *testIssuer, tokenHeader string) (http.
 	resourceURL, err := url.Parse("https://mcp.example.com/mcp")
 	require.NoError(t, err)
 
-	g, err := newGateway(provider, provider.Verifier(&oidc.Config{ClientID: testAudience}), &gatewayConfig{
-		Upstream:     upstreamURL,
-		Resource:     resourceURL,
-		ResourceName: "Test MCP",
-		Scopes:       []string{"openid", "profile"},
-		TokenHeader:  tokenHeader,
-		StripHeaders: []string{"X-Upstream-Base-Url"},
-	})
+	config.Upstream = upstreamURL
+	config.Resource = resourceURL
+	g, err := newGateway(provider, provider.Verifier(&oidc.Config{ClientID: testAudience}), config)
 	require.NoError(t, err)
 
 	return g.handler(), received
@@ -436,10 +451,109 @@ func TestGatewayReadiness(t *testing.T) {
 	t.Parallel()
 
 	issuer := newTestIssuer(t)
-	handler, _ := newTestGateway(t, issuer, "X-Upstream-Token")
 
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com/readyz", nil))
+	tests := []struct {
+		name                string
+		upstreamBearerToken string
+	}{
+		{name: "upstream without authentication", upstreamBearerToken: ""},
+		{name: "upstream requiring a bearer token", upstreamBearerToken: testUpstreamToken},
+	}
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, _ := newTestGateway(t, issuer, "X-Upstream-Token", func(c *gatewayConfig) {
+				c.UpstreamBearerToken = tt.upstreamBearerToken
+			})
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://mcp.example.com/readyz", nil))
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+		})
+	}
+}
+
+func TestGatewayForwardsUpstreamBearerToken(t *testing.T) {
+	t.Parallel()
+
+	issuer := newTestIssuer(t)
+
+	tests := []struct {
+		name        string
+		tokenHeader string
+	}{
+		{name: "user token withheld", tokenHeader: ""},
+		{name: "user token in a dedicated header", tokenHeader: "X-Upstream-Token"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler, received := newTestGateway(t, issuer, tt.tokenHeader, func(c *gatewayConfig) {
+				c.UpstreamBearerToken = testUpstreamToken
+			})
+			token := issuer.sign(t, issuer.key, issuer.validClaims())
+
+			request := httptest.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", strings.NewReader(`{}`))
+			request.Header.Set("Authorization", "Bearer "+token)
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			got := <-received
+			// 利用者のトークンではなく、ゲートウェイの固定のトークンを Authorization に載せる。
+			assert.Equal(t, []string{"Bearer " + testUpstreamToken}, got.headers.Values("Authorization"))
+			if tt.tokenHeader != "" {
+				assert.Equal(t, []string{token}, got.headers.Values(tt.tokenHeader))
+			}
+		})
+	}
+}
+
+func TestReadUpstreamBearerToken(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content *string
+		want    string
+		wantErr bool
+	}{
+		{name: "not configured", content: nil, want: ""},
+		{name: "trailing newline is trimmed", content: new("secret\n"), want: "secret"},
+		{name: "empty file", content: new("\n"), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var path string
+			if tt.content != nil {
+				path = filepath.Join(t.TempDir(), "token")
+				require.NoError(t, os.WriteFile(path, []byte(*tt.content), 0o600))
+			}
+
+			got, err := readUpstreamBearerToken(path)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestReadUpstreamBearerTokenMissingFile(t *testing.T) {
+	t.Parallel()
+
+	_, err := readUpstreamBearerToken(filepath.Join(t.TempDir(), "missing"))
+
+	assert.Error(t, err)
 }

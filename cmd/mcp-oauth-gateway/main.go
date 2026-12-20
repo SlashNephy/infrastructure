@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +33,8 @@ type config struct {
 	TokenHeader string `env:"TOKEN_HEADER"`
 	// クライアントから受け取っても上流へ渡さないヘッダー。
 	StripHeaders []string `env:"STRIP_HEADERS"`
+	// 上流が固定の Bearer トークンを要求するとき、その値を書いたファイル。上流へのリクエストの Authorization に載せる。
+	UpstreamBearerTokenFile string `env:"UPSTREAM_BEARER_TOKEN_FILE"`
 }
 
 func main() {
@@ -51,6 +55,11 @@ func run() error {
 		return err
 	}
 
+	upstreamBearerToken, err := readUpstreamBearerToken(cfg.UpstreamBearerTokenFile)
+	if err != nil {
+		return err
+	}
+
 	provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
 		return err
@@ -67,6 +76,8 @@ func run() error {
 		Scopes:       cfg.Scopes,
 		TokenHeader:  cfg.TokenHeader,
 		StripHeaders: cfg.StripHeaders,
+
+		UpstreamBearerToken: upstreamBearerToken,
 	})
 	if err != nil {
 		return err
@@ -96,4 +107,21 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+// readUpstreamBearerToken は上流に渡す固定のトークンを読む。path が空なら、上流へ Authorization を渡さない。
+func readUpstreamBearerToken(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to read upstream bearer token: %w", err)
+	}
+	token := strings.TrimSpace(string(content))
+	if token == "" {
+		return "", fmt.Errorf("upstream bearer token file is empty: %s", path)
+	}
+	return token, nil
 }
