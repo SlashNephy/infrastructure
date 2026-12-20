@@ -50,22 +50,32 @@
 - condition: (lily_audit_real_user_human or lily_audit_impersonated_user_human)
 
   macro: lily_audit_human
-# Deployment などから Pod を作る組み込みのコントローラ。これらが作る Pod は元のワークロードの定義に従うので、直接作成としては扱わない
+# Deployment などから Pod を作る組み込みのコントローラ。これらが作る Pod は元のワークロードの定義に従うので、直接作成としては扱わない。
+# 名前は kube-controller-manager が使う ServiceAccount のもの (DaemonSet は daemon-set-controller)
 - items:
     - system:serviceaccount:kube-system:replicaset-controller
-    - system:serviceaccount:kube-system:daemonset-controller
+    - system:serviceaccount:kube-system:replication-controller
+    - system:serviceaccount:kube-system:daemon-set-controller
     - system:serviceaccount:kube-system:statefulset-controller
     - system:serviceaccount:kube-system:job-controller
     - system:kube-controller-manager
 
   list: lily_audit_workload_controllers
+# コンテナの外に手が届く capability を足したコンテナ (init / ephemeral を含む)。
+# k8saudit の add_capabilities はコンテナごとに配列を 1 つの文字列で返し、要素では比べられないので、Pod の spec を JSON のまま見る。
+# Falco の regex は全体一致なので、前後を .* で受ける
+- condition: >
+    (jevt.value[/requestObject/spec] regex '.*"add":\\[[^\\]]*"(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|DAC_READ_SEARCH|NET_ADMIN|BPF|PERFMON)".*')
+  macro: lily_audit_host_capabilities_added
 - condition: >
     (ka.req.pod.host_network = true
     or ka.req.pod.host_pid = true
     or ka.req.pod.host_ipc = true
     or ka.req.pod.volumes.volume_type intersects (hostPath)
     or ka.req.pod.containers.privileged intersects (true)
-    or ka.req.pod.initContainers.privileged intersects (true))
+    or ka.req.pod.initContainers.privileged intersects (true)
+    or ka.req.pod.ephemeralContainers.privileged intersects (true)
+    or lily_audit_host_capabilities_added)
 
   macro: lily_audit_host_access_pod
 - condition: >
@@ -89,6 +99,32 @@
     command=%ka.uri.param[command] source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
   priority: WARNING
   rule: Lily Pod Exec
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+# API サーバー経由で Pod・Service・kubelet に直接つなぐ。kubelet への proxy は exec と同じことができる
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_core_group
+    and ka.target.resource in (pods, services, nodes) and ka.target.subresource = proxy
+  desc: Pod・Service・ノードへの proxy が成功した
+  output: >
+    %ka.target.resource への proxy (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb ns=%ka.target.namespace
+    name=%ka.target.name uri=%ka.uri source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Proxy Access
+  source: k8s_audit
+  tags: [lily, k8s_audit]
+
+# kubectl debug などで、動いている Pod にコンテナを足す。監査ポリシーでは本文を残さないので、足した中身は判定しない
+- condition: >
+    lily_audit_complete and lily_audit_succeeded and lily_audit_core_group
+    and ka.target.resource = pods and ka.target.subresource = ephemeralcontainers and ka.verb in (update, patch)
+  desc: Pod に ephemeral container が足された
+  output: >
+    Pod への ephemeral container の追加 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name ns=%ka.target.namespace
+    pod=%ka.target.name source_ip=%jevt.value[/sourceIPs/0] user_agent=%ka.useragent)
+  priority: WARNING
+  rule: Lily Ephemeral Container Added
   source: k8s_audit
   tags: [lily, k8s_audit]
 
