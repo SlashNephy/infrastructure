@@ -1,0 +1,63 @@
+# falco-rules (上流の syscall のルール) に足す、Lily での誤検知の例外。
+# 上流が例外用に用意したマクロを差し替えるか、ルールの exceptions に足す。ルールの本体は書き換えない。
+
+- required_engine_version: 0.57.0
+
+# CloudNativePG の WAL アーカイブ。PostgreSQL が WAL のセグメントごとに sh を起動する。
+# 上流の postgres_running_cnpg は sh -c の直後に -- が付くコマンドラインに当たらない。
+# 後ろに別のコマンドをつないだものは通知するため、全体を正規表現で照らす
+- condition: >
+    (container and proc.pname = postgres
+    and proc.cmdline regex '^sh -c -- /controller/manager wal-archive --log-destination /controller/log/postgres[.]json pg_wal/[0-9A-F]+[0-9A-Za-z.]*$')
+
+  macro: user_shell_container_exclusions
+  override:
+    condition: replace
+
+# ホストで定期的に動く、/etc を読むのが仕事のプロセス
+- condition: >
+    (container.id = host and user.loginuid = -1
+    and ((proc.exepath = /usr/bin/tar and proc.aname[2] = mkr and proc.aname[4] = systemd
+    and proc.cmdline startswith "tar --create --xattrs --acls --numeric-owner ")
+    or (proc.exepath = /usr/bin/systemd-tmpfiles and proc.pname = systemd)))
+
+  macro: user_known_read_sensitive_files_activities
+  override:
+    condition: replace
+
+# Argo CD の repo-server は、Git の署名を検証するプロセスを起動するときに、自分の待ち受けのソケットを標準入出力の番号に複製する。
+# 待ち受け中のソケットだけを外し、相手とつながっているソケットの複製 (リバースシェルなど) は通知する。
+# fd.lport は、外へつなぐソケットでも相手側のポートを返すことがあるので使わない
+- condition: >
+    (container.image.repository = quay.io/argoproj/argocd
+    and (proc.name = argocd-repo-ser or proc.pname in (argocd-repo-ser, git-verify-wrap))
+    and fd.name in (":::8081", ":::8084"))
+
+  macro: user_known_stand_streams_redirect_activities
+  override:
+    condition: replace
+
+# API サーバーを使うのが仕事のワークロード。同じイメージの中でも、ほかの実行ファイルからの接続は通知する
+- exceptions:
+    - name: lily_known_api_clients
+      comps: [=, =]
+      fields: [container.image.repository, proc.exepath]
+      values:
+        - [docker.io/1password/onepassword-operator, /manager]
+        - [docker.io/alpine/kubectl, /usr/local/bin/kubectl]
+        - [docker.io/library/traefik, /usr/local/bin/traefik]
+        - [docker.io/otel/opentelemetry-collector-k8s, /otelcol-k8s]
+        - [docker.io/tailscale/k8s-operator, /usr/local/bin/operator]
+        - [docker.io/tailscale/tailscale, /usr/local/bin/containerboot]
+        - [docker.io/tailscale/tailscale, /usr/local/bin/tailscaled]
+        - [ghcr.io/actions/gha-runner-scale-set-controller, /manager]
+        - [ghcr.io/cloudnative-pg/postgresql, /controller/manager]
+        - [ghcr.io/slashnephy/mackerel-operator, /manager]
+        - [quay.io/argoproj/argocd, /usr/local/bin/argocd]
+        - [quay.io/containers/kubernetes_mcp_server, /app/kubernetes-mcp-server]
+        - [quay.io/jetstack/cert-manager-controller, /app/cmd/controller/controller]
+        - [quay.io/jetstack/cert-manager-webhook, /app/cmd/webhook/webhook]
+        - [registry.k8s.io/nfd/node-feature-discovery, /usr/bin/nfd-gc]
+  override:
+    exceptions: append
+  rule: Contact K8S API Server From Container
