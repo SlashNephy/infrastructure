@@ -54,6 +54,16 @@ helmCharts:
             install:
               refs:
                 - falco-rules:5.2.0 # renovate: depName=ghcr.io/falcosecurity/rules/falco-rules
+      mounts:
+        volumeMounts:
+          # falco-rules のあとに読まれ、誤検知の例外を足す
+          - name: syscall-rules
+            mountPath: /etc/falco/rules.d
+            readOnly: true
+        volumes:
+          - name: syscall-rules
+            configMap:
+              name: falco-syscall-rules
       resources:
         limits:
           memory: 1Gi
@@ -183,4 +193,7 @@ configMapGenerator:
   - name: falco-audit-rules
     files:
       - ./rules/k8s-audit.yaml
+  - name: falco-syscall-rules
+    files:
+      - ./rules/syscall.yaml
 

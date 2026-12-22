@@ -136,9 +136,18 @@
     - system:serviceaccount:kube-system:generic-garbage-collector
   list: lily_audit_rbac_managers
 
+# tailscale-operator は、プロキシごとに作った Role と RoleBinding を定期的に更新する。作成や削除と、ほかの名前への変更は通知する
+- condition: >
+    (ka.user.name = "system:serviceaccount:tailscale-operator:operator" and not lily_audit_impersonated
+    and ka.verb = update and ka.target.namespace = tailscale-operator
+    and ka.target.resource in (roles, rolebindings) and ka.target.name startswith "ts-")
+
+  macro: lily_audit_tailscale_proxy_rbac_update
+
 - condition: >
     lily_audit_complete and lily_audit_succeeded and lily_audit_rbac_group and lily_audit_write
     and (not ka.user.name in (lily_audit_rbac_managers) or lily_audit_impersonated)
+    and not lily_audit_tailscale_proxy_rbac_update
   desc: RBAC のリソースが変更された。RBAC を変えるのが仕事のユーザーによる変更は除く
   output: >
     RBAC の変更 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
@@ -175,9 +184,17 @@
   source: k8s_audit
   tags: [lily, k8s_audit]
 
+# 自分の権限を問い合わせるだけのリクエスト。create で送られるが、クラスタには何も残らない。kubernetes-mcp-server が頻繁に送る
+- condition: >
+    (ka.verb = create and ka.target.resource = selfsubjectaccessreviews
+    and ka.uri startswith /apis/authorization.k8s.io/ and not lily_audit_impersonated)
+
+  macro: lily_audit_self_access_review
+
 # 拒否されたものも試みとして通知する
 - condition: >
     lily_audit_complete and lily_audit_has_target and lily_audit_write and lily_audit_human
+    and not lily_audit_self_access_review
   desc: 人がリソースを変更した、または変更しようとした
   output: >
     人による変更 (audit_id=%ka.auditid user=%ka.user.name impersonated=%ka.impuser.name verb=%ka.verb resource=%ka.target.resource
