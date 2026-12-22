@@ -94,7 +94,7 @@ spec:
         # https://github.com/supercorp-ai/supergateway
         # stateless では、リクエストごとに mcp-server を起動して終える。起動からツールの呼び出しまでおよそ 0.2 秒で済む。
         - name: supergateway
-          image: supercorp/supergateway:4.4.0@sha256:eff194bad4cf99ad1e5dff0de47ce526b2f1af0eaaf6a4033fa45033ca340e36
+          image: supercorp/supergateway:4.5.0@sha256:ad72be5e9fa6e12ca2b332cd63f4334a78374b95b7efc7229ff243d33b0b707f
           args:
             - --stdio
             - node /opt/mackerel-mcp/build/index.js
