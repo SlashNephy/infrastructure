@@ -25,13 +25,15 @@
   override:
     condition: replace
 
-# Argo CD の repo-server は、Git の署名を検証するプロセスを起動するときに、自分の待ち受けのソケットを標準入出力の番号に複製する。
-# 待ち受け中のソケットだけを外し、相手とつながっているソケットの複製 (リバースシェルなど) は通知する。
+# Argo CD の repo-server が Git の署名を検証するプロセスを起動すると、自分の待ち受けのソケットか、
+# Redis につないだソケットを標準入出力の番号に複製したものとして検知される。
+# つながっているソケットは、Service の IP の Redis だけを外す。それ以外 (リバースシェルなど) は通知する。
 # fd.lport は、外へつなぐソケットでも相手側のポートを返すことがあるので使わない
 - condition: >
     (container.image.repository = quay.io/argoproj/argocd
     and (proc.name = argocd-repo-ser or proc.pname in (argocd-repo-ser, git-verify-wrap))
-    and fd.name in (":::8081", ":::8084"))
+    and (fd.name in (":::8081", ":::8084")
+    or (proc.name = git-verify-wrap and fd.snet = 10.1.0.0/16 and fd.sport = 6379)))
 
   macro: user_known_stand_streams_redirect_activities
   override:
