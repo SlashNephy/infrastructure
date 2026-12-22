@@ -14,12 +14,23 @@
   override:
     condition: replace
 
-# ホストで定期的に動く、/etc を読むのが仕事のプロセス
+# ホストの定期実行のジョブ。systemd から mkr wrap を挟んで動き、/etc をバックアップするか Git に記録する
 - condition: >
-    (container.id = host and user.loginuid = -1
-    and ((proc.exepath = /usr/bin/tar and proc.aname[2] = mkr and proc.aname[4] = systemd
-    and proc.cmdline startswith "tar --create --xattrs --acls --numeric-owner ")
-    or (proc.exepath = /usr/bin/systemd-tmpfiles and proc.pname = systemd)))
+    (user.loginuid = -1 and proc.aname[2] = mkr and proc.aname[4] = systemd
+    and ((proc.exepath = /usr/bin/tar and proc.cmdline startswith "tar --create --xattrs --acls --numeric-owner ")
+    or (proc.exepath = /usr/bin/git and proc.cmdline = "git add .")))
+
+  macro: lily_host_etc_jobs
+# パッケージの更新。上流の package_mgmt_binaries には pacman がない。
+# systemd-tmpfiles は、systemd のタイマーと pacman のフックから動く
+- condition: >
+    (proc.exepath = /usr/bin/pacman
+    or (proc.exepath = /usr/bin/systemd-tmpfiles
+    and (proc.pname = systemd or (proc.pname = systemd-hook and proc.aname[2] = pacman))))
+
+  macro: lily_host_package_and_tmpfiles
+- condition: >
+    (container.id = host and (lily_host_etc_jobs or lily_host_package_and_tmpfiles))
 
   macro: user_known_read_sensitive_files_activities
   override:

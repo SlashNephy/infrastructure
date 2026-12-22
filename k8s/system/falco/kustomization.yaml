@@ -4,7 +4,7 @@ namespace: falco
 
 helmCharts:
   # syscall を見る Falco。ノードごとに 1 つ動かす。
-  # 誤検知を潰すまでは検知を stdout にだけ出す。stdout は otel-agent が Mackerel のログに送る
+  # 検知は notice 以上を stdout に出し、otel-agent が Mackerel のログに送る。Discord には Falcosidekick が warning 以上だけを送る
   # https://github.com/falcosecurity/charts/tree/master/charts/falco
   - name: falco
     releaseName: falco
@@ -41,6 +41,9 @@ helmCharts:
           # privileged にせず、BPF / PERFMON / SYS_RESOURCE / SYS_PTRACE の capability だけで動かす
           leastPrivileged: true
       falco:
+        http_output:
+          enabled: true
+          url: http://falcosidekick.falco.svc:2801/
         json_output: true
         # informational 以下のルールは最初から捨てる
         priority: notice
@@ -66,10 +69,10 @@ helmCharts:
               name: falco-syscall-rules
       resources:
         limits:
-          memory: 1Gi
+          memory: 512Mi
         requests:
           cpu: 100m
-          memory: 384Mi
+          memory: 192Mi
 
   # kube-apiserver の audit webhook を受ける Falco。syscall の Falco と分け、eBPF の不調で監査の通知が止まらないようにする
   # https://github.com/falcosecurity/charts/blob/master/charts/falco/values-k8saudit.yaml
@@ -171,7 +174,7 @@ helmCharts:
       replicaCount: 1
       resources:
         limits:
-          memory: 64Mi
+          memory: 128Mi
         requests:
           cpu: 5m
           memory: 32Mi
