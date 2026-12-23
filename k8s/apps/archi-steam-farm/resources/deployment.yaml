@@ -17,7 +17,7 @@ spec:
         # FreePackages を FREE_PACKAGES_VERSION の版に揃える。同じ版が導入済みならネットワークにアクセスしない。
         # ASF は版の合わないプラグインがあると起動しないため、ASF のメジャー更新時は URL の V7 も変更する。
         - name: install-free-packages
-          image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+          image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           command:
             - sh
             - -euc
