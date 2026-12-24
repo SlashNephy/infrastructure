@@ -5,6 +5,38 @@ locals {
   # public_paths は Access を通さないパス。IngressRoute で forward-auth を外しているルートに合わせる。
   # 完全一致で判定されるので、配下も含めるときは /webhook/* のように書く。
   access_applications = {
+    "cilium.starry.blue" = {
+      public_paths = [
+        "/healthz", # 外形監視
+      ]
+    }
+    "grafana-alloy.starry.blue" = {
+      public_paths = [
+        "/-/ready", # 外形監視
+      ]
+    }
+    "influxdb.starry.blue" = {
+      public_paths = [
+        "/ping", # 外形監視
+      ]
+    }
+    "n8n.starry.blue" = {
+      public_paths = [
+        "/healthz", # 外形監視
+        "/webhook/*",
+        # MCP サーバーと、MCP のクライアントがトークンを得るための OAuth の端点
+        "/mcp-server/http",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/*",
+        "/.well-known/oauth-authorization-server",
+        "/mcp-oauth/register",
+        "/mcp-oauth/token",
+        "/mcp-oauth/revoke",
+      ]
+    }
+    "router.starry.blue" = {
+      public_paths = []
+    }
     "traefik.starry.blue" = {
       public_paths = [
         "/ping", # 外形監視
@@ -48,7 +80,7 @@ resource "cloudflare_zero_trust_access_application" "admin" {
   destinations = [{
     type = "public"
     uri  = each.key
-    overrides = [for path in each.value.public_paths : {
+    overrides = length(each.value.public_paths) == 0 ? null : [for path in each.value.public_paths : {
       behavior     = "public"
       path_pattern = path
     }]
