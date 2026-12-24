@@ -5,6 +5,17 @@ locals {
   # public_paths は Access を通さないパス。IngressRoute で forward-auth を外しているルートに合わせる。
   # 完全一致で判定されるので、配下も含めるときは /webhook/* のように書く。
   access_applications = {
+    "argocd.starry.blue" = {
+      public_paths = [
+        "/healthz", # 外形監視
+        # GitHub からの Webhook。塞ぐと同期が止まり、マージしても反映されなくなる
+        "/api/webhook",
+        # MCP サーバーと、MCP のクライアントが認証先を知るためのメタデータ
+        "/mcp",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-authorization-server",
+      ]
+    }
     "cilium.starry.blue" = {
       public_paths = [
         "/healthz", # 外形監視
