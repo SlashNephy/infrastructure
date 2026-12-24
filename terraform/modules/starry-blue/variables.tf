@@ -4,7 +4,7 @@ variable "cloudflare_account_id" {
 }
 
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token with Access: Apps and Policies Edit and Access: Identity Providers Read"
+  description = "Cloudflare API token with Access: Apps and Policies Edit and Access: Identity Providers Edit"
   type        = string
   sensitive   = true
 }

@@ -1,6 +1,6 @@
 # 管理系のホストの前に、authentik とは別の 2 枚目の認証として Cloudflare Access を置く。
 # IdP を authentik にすると、authentik の認証を迂回されたときに Access も通ってしまうので、
-# Zero Trust に標準で用意されている Cloudflare アカウントのログインを使う。
+# Cloudflare アカウントのログインを使う。
 locals {
   # public_paths は Access を通さないパス。IngressRoute で forward-auth を外しているルートに合わせる。
   # 完全一致で判定されるので、配下も含めるときは /webhook/* のように書く。
@@ -11,15 +11,16 @@ locals {
       ]
     }
   }
-
-  cloudflare_idp_id = one([
-    for idp in data.cloudflare_zero_trust_access_identity_providers.all.result : idp.id
-    if idp.type == "cloudflare"
-  ])
 }
 
-data "cloudflare_zero_trust_access_identity_providers" "all" {
+resource "cloudflare_zero_trust_access_identity_provider" "cloudflare" {
   account_id = var.cloudflare_account_id
+  name       = "Cloudflare"
+  type       = "cloudflare"
+
+  config = {
+    restrict_to_account_members = true
+  }
 }
 
 # メールアドレスは変わりうるので条件にせず、Cloudflare アカウントのメンバーであることを条件にする。
@@ -53,7 +54,7 @@ resource "cloudflare_zero_trust_access_application" "admin" {
     }]
   }]
 
-  allowed_idps              = [local.cloudflare_idp_id]
+  allowed_idps              = [cloudflare_zero_trust_access_identity_provider.cloudflare.id]
   auto_redirect_to_identity = true
 
   policies = [{
