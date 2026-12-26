@@ -13,7 +13,7 @@ spec:
         spec:
           containers:
             - name: app
-              image: ghcr.io/slashnephy/auto-claimer:latest@sha256:3a6a21a75ebc2410a6283a10c6f9daa1eae9c0e87c3337716bb9b2604f2a96bc
+              image: ghcr.io/slashnephy/auto-claimer:latest@sha256:1f8f2dc8e9d9e043db031d0421fc36a42880e3ac1debca56ed57c8cb106c76c6
               env:
                 - name: DATABASE_DSN
                   value: /data/auto-claimer.db
