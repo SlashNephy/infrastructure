@@ -29,14 +29,13 @@ locals {
     # authentik 自身。ログインと利用者画面 (/if/user) に要るパスだけを公開し、管理画面と管理 API を Access で守る。
     # 管理 API のパスだけを塞ぐと /api%2Fv3/ のような表記ですり抜けるので、全体を塞いで公開するパスを挙げる。
     # authentik の更新で利用者画面が使う API が増えたら、ここにも足す。
+    # 1 つの宛先に公開できるパスは 25 件までで、上限に達している。使っていない機能 (デバイスコード、メディアの保存、
+    # 外部サービスとの連携、アカウントの切り替え) のパスは入れていない。
     "id.starry.blue" = {
       public_paths = [
         "/-/health/live/", # 外形監視
-        "/robots.txt",
         # ログインと利用者画面
         "/",
-        "/device",
-        "/files/media/*",
         "/flows/*",
         "/if/flow/*",
         "/if/user/*",
@@ -58,13 +57,10 @@ locals {
         "/api/v3/core/brands/current/",
         "/api/v3/core/user_consent/*",
         "/api/v3/core/users/me/",
-        "/api/v3/core/users/switch/",
         "/api/v3/enterprise/license/summary/",
         "/api/v3/events/notifications/*",
         "/api/v3/flows/executor/*",
         "/api/v3/root/config/",
-        "/api/v3/sources/all/user_settings/",
-        "/api/v3/sources/user_connections/all/",
         "/api/v3/stages/all/user_settings/",
       ]
     }
