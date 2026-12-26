@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: telegraf:1.40.4@sha256:e50b25ce794460b4fa3d3bc1785f2d305c5de282d0d46575d248af28b04707b5
+          image: telegraf:1.41.0@sha256:ee9a722c3624091e0cd106ebcd3197924d5f54c329f9011c3a392abf96790c6e
           command:
             - telegraf
           env:
