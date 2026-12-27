@@ -58,8 +58,7 @@ metadata:
 
 spec:
   critical: 250G
-  # 末尾の空白は、引き継ぐ監視の設定に合わせている。設定が違うと operator は監視を引き継がない
-  legend: "{{pool}} "
+  legend: "{{pool}}"
   name: "Kotatsu: プールの空き容量が僅少"
   operator: "<"
   query: kotatsu_storage_pool_bytes{kind="available"}
