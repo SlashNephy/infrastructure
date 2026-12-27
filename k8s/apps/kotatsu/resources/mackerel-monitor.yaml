@@ -1,0 +1,92 @@
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: database-unreachable
+
+spec:
+  critical: 240
+  legend: "{{service.instance.id}} (v{{service.version}})"
+  name: "Kotatsu: DB との通信が断絶"
+  operator: ">"
+  query: kotatsu_mikan_database_unreachable_seconds{kind="recording"}
+  warning: 60
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: epg-sync-stale
+
+spec:
+  critical: 7200
+  name: "Kotatsu: 長時間 EPG が更新されていない"
+  operator: ">"
+  query: kotatsu_epg_full_sync_age_seconds
+  warning: 3600
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: recording-failure
+
+spec:
+  critical: 0
+  legend: "{{reason}}"
+  name: "Kotatsu: 録画が失敗"
+  operator: ">"
+  query: increase(kotatsu_recording_failures_total[10m])
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: reservation-conflict
+
+spec:
+  critical: 0
+  legend: "{{state}}"
+  name: "Kotatsu: 予約の競合が発生"
+  operator: ">"
+  query: kotatsu_reservations{state="conflict"}
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: storage-pool-low-space
+
+spec:
+  critical: 250G
+  # 末尾の空白は、引き継ぐ監視の設定に合わせている。設定が違うと operator は監視を引き継がない
+  legend: "{{pool}} "
+  name: "Kotatsu: プールの空き容量が僅少"
+  operator: "<"
+  query: kotatsu_storage_pool_bytes{kind="available"}
+  warning: 500G
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: storage-pool-measurement-stale
+
+spec:
+  legend: "{{pool}}"
+  name: "Kotatsu: 長時間プールの空き容量が検査されていない"
+  operator: ">"
+  query: kotatsu_storage_pool_measurement_age_seconds
+  warning: 1800
+
+---
+apiVersion: mackerel.starry.blue/v1alpha1
+kind: QueryMonitor
+metadata:
+  name: tuner-fault
+
+spec:
+  legend: "{{state}}"
+  name: "Kotatsu: fault 状態のチューナーがある"
+  operator: ">"
+  query: kotatsu_tuners{state="fault"}
+  warning: 0
