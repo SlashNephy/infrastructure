@@ -13,7 +13,7 @@ spec:
       owner: kotatsu
   # 拡張を使わず、照合順序も C なので、拡張やロケールを含まない minimal にする。
   # タグは PostgreSQL の版、ビルドの日時、種類、OS の順で、Renovate が版とビルドの両方を追う (renovate.json5)。
-  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-202612210809-minimal-trixie@sha256:fadec19fa20bff42f0bdeeb340b990b1f82fcd15510b8dcc942f9f362a893206
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-202612280809-minimal-trixie@sha256:6d49d27c46357c97e4e6b3226c5a7128abf20f342ee8efb5571ac501c64ba800
   # mackerel-container-agent を注入する (mackerel-agent.yaml)。CNPG は、この metadata を Pod のほか Service や PVC にも付ける。
   # 注入は Pod を作るときだけなので、変えた後は Pod を作り直す。ServiceAccount (kotatsu-db) の権限は mackerel-agent.yaml で付けている。
   inheritedMetadata:
