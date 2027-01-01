@@ -6,14 +6,9 @@ metadata:
 spec:
   plugin:
     cloudflarewarp:
+      # 信頼するのは、プラグインに組み込まれた Cloudflare のアドレスだけにする。
+      # 信頼した送信元からのリクエストでは、X-Forwarded-For と X-Real-Ip が Cf-Connecting-Ip の値で上書きされる。
+      # クラスタや LAN のアドレスを trustip に足すと、Cloudflare を通らないアクセス (Tailscale の Exit Node 経由など) で
+      # 両方が空になり、X-Forwarded-For を検証するアプリケーションが 400 を返す。
+      # NodePort でも送信元 IP は保たれるので、SNAT 後の内部アドレスを信頼する必要はない。
       disableDefault: false
-      trustip:
-        # Cilium SNAT 後の内部 IP (externalTrafficPolicy: Cluster)
-        # Cilium の kubeProxyReplacement + loadBalancer.mode: hybrid 環境では
-        # externalTrafficPolicy: Local を設定すると RevNAT=0 により
-        # SYN-ACK が Pod IP のまま送出され Cloudflare 522 タイムアウトが発生する。
-        # そのため SNAT 後の内部 IP を信頼し Cf-Connecting-Ip から X-Real-Ip を設定させる。
-        - 10.0.0.0/8
-        - fd00::/104
-        - 192.168.0.0/16
-        - fdac:2d12:9f5::/64
