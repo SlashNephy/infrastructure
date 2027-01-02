@@ -7,7 +7,7 @@ helmCharts:
   - name: argo-cd
     releaseName: argo-cd
     namespace: argo-cd
-    version: 10.20.14
+    version: 10.21.1
     repo: https://argoproj.github.io/argo-helm
     valuesInline:
       applicationSet:
